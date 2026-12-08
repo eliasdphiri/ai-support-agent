@@ -6,18 +6,24 @@ This module implements comprehensive Prometheus metrics instrumentation for the
 AI Customer Support Agent, tracking performance, costs, quality, and operational metrics.
 
 Usage:
-    from metrics_exporter import metrics, track_ticket_processing
-    
+    from monitoring.metrics_exporter import track_ticket_processing
+
     @track_ticket_processing
     async def process_ticket(ticket):
         # Your processing logic
         pass
+
+The FastAPI application (src/main.py) imports these metrics and serves them on
+its own /metrics endpoint. Running this module directly starts a standalone
+Flask exporter with a short demo (requires Flask, see requirements.txt).
 """
 
+import re
 import time
 import logging
+import platform
 from functools import wraps
-from typing import Optional, Callable, Any
+from typing import Callable, Optional
 from prometheus_client import (
     Counter,
     Histogram,
@@ -26,10 +32,7 @@ from prometheus_client import (
     generate_latest,
     REGISTRY
 )
-from flask import Flask, Response
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -84,43 +87,43 @@ llm_tokens_total = Counter(
 
 # Cost Metrics
 llm_api_cost_dollars = Counter(
-    'ai_agent_llm_api_cost_dollars',
+    'ai_agent_llm_api_cost_dollars_total',
     'Cumulative LLM API costs in USD',
     ['provider', 'model']
 )
 
 aws_compute_cost_dollars = Counter(
-    'ai_agent_aws_compute_cost_dollars',
+    'ai_agent_aws_compute_cost_dollars_total',
     'AWS compute costs (EKS)',
     ['resource_type']
 )
 
 aws_database_cost_dollars = Counter(
-    'ai_agent_aws_database_cost_dollars',
+    'ai_agent_aws_database_cost_dollars_total',
     'AWS database costs (RDS, ElastiCache)',
     ['service']
 )
 
 vector_db_cost_dollars = Counter(
-    'ai_agent_vector_db_cost_dollars',
+    'ai_agent_vector_db_cost_dollars_total',
     'Vector database costs (Pinecone)',
     []
 )
 
 monitoring_cost_dollars = Counter(
-    'ai_agent_monitoring_cost_dollars',
+    'ai_agent_monitoring_cost_dollars_total',
     'Monitoring and observability costs',
     ['tool']
 )
 
 total_monthly_cost_dollars = Counter(
-    'ai_agent_total_monthly_cost_dollars',
+    'ai_agent_total_monthly_cost_dollars_total',
     'Total monthly operational costs',
     []
 )
 
 aws_infrastructure_cost_dollars = Counter(
-    'ai_agent_aws_infrastructure_cost_dollars',
+    'ai_agent_aws_infrastructure_cost_dollars_total',
     'Total AWS infrastructure costs',
     []
 )
@@ -205,6 +208,11 @@ cost_budget_monthly = Gauge(
     ['category']
 )
 
+llm_token_budget_hourly = Gauge(
+    'ai_agent_llm_token_budget_hourly',
+    'Hourly LLM token budget (input + output tokens)'
+)
+
 # Savings Metrics
 support_agent_cost_savings_dollars = Gauge(
     'ai_agent_support_agent_cost_savings_dollars',
@@ -250,6 +258,9 @@ def track_ticket_processing(func: Callable) -> Callable:
             # Process ticket
             result = await func(ticket, *args, **kwargs)
             
+            # Classification happens during processing, so prefer its category
+            category = result.get('category') or category
+            
             # Track processing time
             duration_ms = (time.time() - start_time) * 1000
             response_duration_milliseconds.observe(duration_ms)
@@ -290,7 +301,7 @@ def track_llm_call(provider: str, model: str):
     Decorator to track LLM API calls.
     
     Usage:
-        @track_llm_call(provider='anthropic', model='claude-sonnet-4')
+        @track_llm_call(provider='anthropic', model='claude-sonnet-5-5')
         async def call_llm(prompt):
             # LLM API call
             return response
@@ -379,20 +390,20 @@ def track_http_request(func: Callable) -> Callable:
         try:
             response = await func(request, *args, **kwargs)
             
-            http_requests_total.labels(
+            record_http_request(
                 method=request.method,
-                endpoint=request.path,
+                endpoint=_request_path(request),
                 status=response.status_code
-            ).inc()
+            )
             
             return response
             
-        except Exception as e:
-            http_requests_total.labels(
+        except Exception:
+            record_http_request(
                 method=request.method,
-                endpoint=request.path,
+                endpoint=_request_path(request),
                 status=500
-            ).inc()
+            )
             raise
     
     return wrapper
@@ -402,30 +413,65 @@ def track_http_request(func: Callable) -> Callable:
 # HELPER FUNCTIONS
 # ============================================================================
 
+def _request_path(request) -> str:
+    """Return the request path for Flask (request.path) or Starlette (request.url.path)"""
+    path = getattr(request, 'path', None)
+    if path is None:
+        path = request.url.path
+    return path
+
+
+def record_http_request(method: str, endpoint: str, status: int):
+    """
+    Count one handled HTTP request.
+    Pass the route template as endpoint (for example /api/v1/tickets/{ticket_id})
+    to keep label cardinality bounded.
+    """
+    http_requests_total.labels(
+        method=method,
+        endpoint=endpoint,
+        status=str(status)
+    ).inc()
+
+
+# USD per token, keyed by provider and model family. A model ID matches a
+# family exactly or with a numeric version or date suffix, so gpt-4-0613
+# resolves to gpt-4 while gpt-4-turbo does not.
+LLM_PRICING = {
+    'anthropic': {
+        'claude-sonnet-5-5': {'input': 2.0 / 1_000_000, 'output': 10.0 / 1_000_000},
+        'claude-sonnet-4': {'input': 3.0 / 1_000_000, 'output': 15.0 / 1_000_000},
+        'claude-haiku-5-5': {'input': 0.10 / 1_000_000, 'output': 0.50 / 1_000_000},
+        'claude-haiku-4-5': {'input': 1.0 / 1_000_000, 'output': 5.0 / 1_000_000}
+    },
+    'openai': {
+        'gpt-4': {'input': 30.0 / 1_000_000, 'output': 60.0 / 1_000_000},
+        'gpt-3.5-turbo': {'input': 0.5 / 1_000_000, 'output': 1.5 / 1_000_000}
+    }
+}
+
+
 def calculate_llm_cost(provider: str, model: str, input_tokens: int, output_tokens: int) -> float:
     """
     Calculate LLM API cost based on token usage.
     
-    Pricing (as of Dec 2024):
-    - Claude Sonnet 4: $3/MTok input, $15/MTok output
+    Rates are list prices per million tokens (see LLM_PRICING), for example:
+    - Claude Sonnet 5.5: $2/MTok input, $10/MTok output
     - GPT-4: $30/MTok input, $60/MTok output
-    """
-    pricing = {
-        'anthropic': {
-            'claude-sonnet-4': {'input': 3.0 / 1_000_000, 'output': 15.0 / 1_000_000},
-            'claude-haiku': {'input': 0.25 / 1_000_000, 'output': 1.25 / 1_000_000}
-        },
-        'openai': {
-            'gpt-4': {'input': 30.0 / 1_000_000, 'output': 60.0 / 1_000_000},
-            'gpt-3.5-turbo': {'input': 0.5 / 1_000_000, 'output': 1.5 / 1_000_000}
-        }
-    }
     
-    if provider not in pricing or model not in pricing[provider]:
-        logger.warning(f"Unknown pricing for {provider}/{model}, using default")
+    Returns 0.0 when no rate is known for the model.
+    """
+    families = LLM_PRICING.get(provider, {})
+    matches = [
+        family for family in families
+        if re.fullmatch(re.escape(family) + r'(-\d+)*', model)
+    ]
+    
+    if not matches:
+        logger.warning(f"Unknown pricing for {provider}/{model}, cost recorded as 0")
         return 0.0
     
-    rates = pricing[provider][model]
+    rates = families[max(matches, key=len)]
     cost = (input_tokens * rates['input']) + (output_tokens * rates['output'])
     return cost
 
@@ -449,17 +495,29 @@ def update_queue_metrics(redis_client):
         logger.error(f"Error updating queue metrics: {e}")
 
 
-def update_db_connection_metrics(db_pool):
+def update_db_connection_metrics(db_pool, max_connections: Optional[int] = None):
     """
-    Update database connection pool metrics.
+    Update database connection pool metrics from a SQLAlchemy QueuePool
+    (engine.pool). max_connections is pool_size + max_overflow; when omitted
+    the configured pool size is used.
     Should be called periodically.
     """
     try:
-        db_connections_active.set(db_pool.size - db_pool.free_count)
-        db_connections_max.set(db_pool.max_size)
-        db_connections_idle.set(db_pool.free_count)
+        db_connections_active.set(db_pool.checkedout())
+        db_connections_idle.set(db_pool.checkedin())
+        db_connections_max.set(
+            max_connections if max_connections is not None else db_pool.size()
+        )
     except Exception as e:
         logger.error(f"Error updating DB metrics: {e}")
+
+
+def set_token_budget(hourly_tokens: int):
+    """
+    Publish the hourly LLM token budget used by the TokenBudgetExhaustion alert.
+    Should be called on application startup.
+    """
+    llm_token_budget_hourly.set(hourly_tokens)
 
 
 def update_cost_budget_tracking():
@@ -494,7 +552,7 @@ def set_deployment_info(version: str, commit_sha: str, deployed_at: str):
         'version': version,
         'commit_sha': commit_sha,
         'deployed_at': deployed_at,
-        'python_version': '3.11'
+        'python_version': platform.python_version()
     })
 
 
@@ -502,23 +560,32 @@ def set_deployment_info(version: str, commit_sha: str, deployed_at: str):
 # FLASK APP FOR METRICS ENDPOINT
 # ============================================================================
 
-app = Flask(__name__)
+def create_metrics_app():
+    """
+    Build a standalone Flask app that exposes the metrics.
+    Flask is imported here so that importing this module for its metric
+    definitions does not require it.
+    """
+    from flask import Flask, Response
 
-@app.route('/metrics')
-def metrics():
-    """
-    Prometheus metrics endpoint.
-    Returns all registered metrics in Prometheus format.
-    """
-    return Response(generate_latest(REGISTRY), mimetype='text/plain')
+    app = Flask(__name__)
 
+    @app.route('/metrics')
+    def metrics():
+        """
+        Prometheus metrics endpoint.
+        Returns all registered metrics in Prometheus format.
+        """
+        return Response(generate_latest(REGISTRY), mimetype='text/plain')
 
-@app.route('/health')
-def health():
-    """
-    Health check endpoint.
-    """
-    return {'status': 'healthy', 'version': '2.4.1'}, 200
+    @app.route('/health')
+    def health():
+        """
+        Health check endpoint.
+        """
+        return {'status': 'healthy', 'version': '2.4.1'}, 200
+
+    return app
 
 
 # ============================================================================
@@ -530,6 +597,8 @@ if __name__ == '__main__':
     Example usage of the metrics exporter.
     """
     import asyncio
+    
+    logging.basicConfig(level=logging.INFO)
     
     # Set deployment info
     set_deployment_info(
@@ -551,7 +620,7 @@ if __name__ == '__main__':
         }
     
     # Example: Call LLM
-    @track_llm_call(provider='anthropic', model='claude-sonnet-4')
+    @track_llm_call(provider='anthropic', model='claude-sonnet-5-5')
     async def call_claude(prompt):
         # Simulate API call
         await asyncio.sleep(2.0)
@@ -586,7 +655,7 @@ if __name__ == '__main__':
     # Run example
     asyncio.run(main())
     
-    # Start metrics server
-    print("Starting metrics server on port 8000...")
-    print("Access metrics at: http://localhost:8000/metrics")
-    app.run(host='0.0.0.0', port=8000)
+    # Start metrics server (9090 is PROMETHEUS_PORT; the API itself uses 8000)
+    print("Starting metrics server on port 9090...")
+    print("Access metrics at: http://localhost:9090/metrics")
+    create_metrics_app().run(host='0.0.0.0', port=9090)

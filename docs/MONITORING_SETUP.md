@@ -52,7 +52,10 @@ helm install prometheus prometheus-community/kube-prometheus-stack \
 
 ### 2. Configure ServiceMonitor
 
-Create a ServiceMonitor to scrape AI agent metrics:
+Create a ServiceMonitor to scrape AI agent metrics. It selects the
+`ai-support-agent-metrics` Service from `k8s/service.yaml` (namespace
+`ai-support`, port `metrics`). `jobLabel: app` makes the scrape job name
+`ai-agent`, which is the job name the alert rules and dashboards use:
 
 ```yaml
 # ai-agent-servicemonitor.yaml
@@ -64,9 +67,14 @@ metadata:
   labels:
     app: ai-agent
 spec:
+  jobLabel: app
+  namespaceSelector:
+    matchNames:
+      - ai-support
   selector:
     matchLabels:
       app: ai-agent
+      component: metrics
   endpoints:
   - port: metrics
     interval: 30s
@@ -82,40 +90,22 @@ kubectl apply -f ai-agent-servicemonitor.yaml
 
 ### 3. Expose Metrics Endpoint
 
-Ensure your AI agent application exposes Prometheus metrics on `/metrics`:
+The application already exposes Prometheus metrics. The metrics are defined
+in `monitoring/metrics_exporter.py` and served by `src/main.py`:
 
-```python
-# Python example using prometheus_client
-from prometheus_client import Counter, Histogram, Gauge, generate_latest
-from flask import Flask, Response
+- on the dedicated metrics port `PROMETHEUS_PORT` (default `9090`) at `/metrics`,
+  which is the port the ServiceMonitor above scrapes
+- on the API port (default `8000`) at `/metrics`
 
-app = Flask(__name__)
+Set `METRICS_ENABLED=false` to turn both off. Check the endpoint from a pod:
 
-# Define metrics
-tickets_processed = Counter(
-    'ai_agent_tickets_processed_total',
-    'Total tickets processed',
-    ['category', 'environment']
-)
-
-response_duration = Histogram(
-    'ai_agent_response_duration_milliseconds',
-    'Response duration in milliseconds',
-    buckets=[100, 500, 1000, 2000, 5000, 10000, 20000]
-)
-
-queue_depth = Gauge(
-    'ai_agent_queue_depth',
-    'Current queue depth'
-)
-
-@app.route('/metrics')
-def metrics():
-    return Response(generate_latest(), mimetype='text/plain')
-
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=8000)
+```bash
+kubectl exec -n ai-support deploy/ai-support-agent -- curl -s http://localhost:9090/metrics | grep ai_agent_
 ```
+
+For local development, `docker-compose up -d` starts Prometheus (port 9091)
+and Grafana (port 3000) with `monitoring/prometheus.yml`, the alert rules and
+both dashboards already loaded.
 
 ---
 
@@ -151,21 +141,24 @@ Access Grafana at: `http://localhost:3000`
 **Option A: Via UI**
 
 1. Click **+** icon  **Import**
-2. Upload `grafana-operations-dashboard.json`
+2. Upload `monitoring/grafana-operations-dashboard.json`
 3. Select Prometheus data source
 4. Click **Import**
 
 **Option B: Via API**
 
+The API expects the dashboard JSON wrapped in a `dashboard` field:
+
 ```bash
-curl -X POST http://admin:password@localhost:3000/api/dashboards/db \
-  -H "Content-Type: application/json" \
-  -d @grafana-operations-dashboard.json
+jq '{dashboard: ., overwrite: true}' monitoring/grafana-operations-dashboard.json | \
+  curl -X POST http://admin:password@localhost:3000/api/dashboards/db \
+    -H "Content-Type: application/json" \
+    -d @-
 ```
 
 ### 4. Import Cost Dashboard
 
-Repeat the import process with `grafana-cost-dashboard.json`
+Repeat the import process with `monitoring/grafana-cost-dashboard.json`
 
 **Dashboard URLs after import:**
 - Operations: `http://localhost:3000/d/ai-support-ops-001`
@@ -177,16 +170,17 @@ Repeat the import process with `grafana-cost-dashboard.json`
 
 ### 1. Deploy Alert Rules
 
-Create PrometheusRule resource:
+`monitoring/prometheus-alert-rules.yml` is a plain Prometheus rule file (it
+is not a Kubernetes manifest). With a standalone Prometheus, load it as a
+ConfigMap and reference it under `rule_files`:
 
 ```bash
-# Convert YAML to Kubernetes resource
 kubectl create configmap prometheus-ai-agent-rules \
-  --from-file=prometheus-alert-rules.yml \
+  --from-file=monitoring/prometheus-alert-rules.yml \
   -n monitoring
 ```
 
-**Or apply as PrometheusRule:**
+**With the Prometheus Operator, apply it as a PrometheusRule:**
 
 ```yaml
 # prometheus-rule.yaml
@@ -198,11 +192,11 @@ metadata:
   labels:
     prometheus: kube-prometheus
 spec:
-  groups:
-  - name: ai_agent_critical_alerts
-    interval: 30s
-    rules:
-    # Paste rules from prometheus-alert-rules.yml here
+  # Paste the content of the "groups:" key from
+  # monitoring/prometheus-alert-rules.yml here. It holds five groups:
+  # ai_agent_critical_alerts, ai_agent_availability_alerts,
+  # ai_agent_quality_alerts, ai_agent_resource_alerts, ai_agent_llm_alerts
+  groups: []
 ```
 
 ```bash
@@ -269,166 +263,105 @@ kubectl apply -f alertmanager-config.yaml
 
 ### 3. Test Alerts
 
-Manually trigger a test alert:
+The application has no fault injection endpoints. To test the notification
+path, send a test alert straight to AlertManager:
 
 ```bash
-# Create a temporary high error rate
-kubectl exec -it <ai-agent-pod> -- /bin/bash -c "
-  for i in {1..100}; do
-    curl -X POST http://localhost:8000/api/test/error
-  done
-"
+kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-alertmanager 9093:9093
+
+amtool alert add HighErrorRate severity=critical \
+  --annotation=summary="Test alert" \
+  --alertmanager.url=http://localhost:9093
 ```
 
-Verify alert fires in Prometheus:
+Verify the alert rules in Prometheus:
 - Navigate to `http://localhost:9090/alerts`
-- Look for `HighErrorRate` alert
+- Look for the `HighErrorRate` alert (inactive while the error rate is normal)
 
 ---
 
 ## Metrics Instrumentation
 
-### Required Metrics
+### Exposed Metrics
 
-Your application must expose these Prometheus metrics:
+All metrics are defined in `monitoring/metrics_exporter.py`. Prometheus
+exposes counters with a `_total` suffix and the deployment info metric with
+an `_info` suffix; these are the names to use in queries.
 
 #### Counter Metrics
-```python
-from prometheus_client import Counter
 
-ai_agent_tickets_processed_total = Counter(
-    'ai_agent_tickets_processed_total',
-    'Total tickets processed',
-    ['category', 'environment']
-)
-
-ai_agent_tickets_resolved_auto_total = Counter(
-    'ai_agent_tickets_resolved_auto_total',
-    'Tickets resolved automatically by AI',
-    ['category']
-)
-
-ai_agent_tickets_escalated_total = Counter(
-    'ai_agent_tickets_escalated_total',
-    'Tickets escalated to human agents',
-    ['category', 'reason']
-)
-
-ai_agent_http_requests_total = Counter(
-    'ai_agent_http_requests_total',
-    'Total HTTP requests',
-    ['method', 'endpoint', 'status']
-)
-
-ai_agent_llm_api_requests_total = Counter(
-    'ai_agent_llm_api_requests_total',
-    'Total LLM API requests',
-    ['provider', 'model']
-)
-
-ai_agent_llm_tokens_total = Counter(
-    'ai_agent_llm_tokens_total',
-    'Total LLM tokens consumed',
-    ['provider', 'model', 'type']  # type: input or output
-)
-
-ai_agent_llm_api_cost_dollars = Counter(
-    'ai_agent_llm_api_cost_dollars',
-    'Cumulative LLM API cost in USD',
-    ['provider', 'model']
-)
-```
+| Metric | Labels | Updated by |
+|--------|--------|------------|
+| `ai_agent_tickets_processed_total` | `category`, `environment`, `channel` | `track_ticket_processing` |
+| `ai_agent_tickets_resolved_auto_total` | `category`, `confidence_tier` | `track_ticket_processing` |
+| `ai_agent_tickets_escalated_total` | `category`, `escalation_reason` | `track_ticket_processing` |
+| `ai_agent_http_requests_total` | `method`, `endpoint`, `status` | request middleware in `src/main.py` |
+| `ai_agent_llm_api_requests_total` | `provider`, `model`, `status` | `track_llm_call` |
+| `ai_agent_llm_api_errors_total` | `provider`, `error_type` | `track_llm_call` |
+| `ai_agent_llm_tokens_total` | `provider`, `model`, `token_type` | `track_llm_call` |
+| `ai_agent_llm_api_cost_dollars_total` | `provider`, `model` | `track_llm_call` |
+| `ai_agent_aws_compute_cost_dollars_total` | `resource_type` | not set by the application |
+| `ai_agent_aws_database_cost_dollars_total` | `service` | not set by the application |
+| `ai_agent_aws_infrastructure_cost_dollars_total` | none | not set by the application |
+| `ai_agent_vector_db_cost_dollars_total` | none | not set by the application |
+| `ai_agent_monitoring_cost_dollars_total` | `tool` | not set by the application |
+| `ai_agent_total_monthly_cost_dollars_total` | none | not set by the application |
 
 #### Histogram Metrics
-```python
-from prometheus_client import Histogram
 
-ai_agent_response_duration_milliseconds = Histogram(
-    'ai_agent_response_duration_milliseconds',
-    'Response duration in milliseconds',
-    buckets=[100, 500, 1000, 2000, 5000, 10000, 20000, 30000]
-)
-
-ai_agent_llm_response_duration_seconds = Histogram(
-    'ai_agent_llm_response_duration_seconds',
-    'LLM response duration in seconds',
-    buckets=[0.5, 1, 2, 5, 10, 15, 30, 60]
-)
-```
+| Metric | Labels | Updated by |
+|--------|--------|------------|
+| `ai_agent_response_duration_milliseconds` | none | `track_ticket_processing` |
+| `ai_agent_llm_response_duration_seconds` | `provider`, `model` | `track_llm_call` |
+| `ai_agent_vector_search_duration_milliseconds` | none | not set by the application |
+| `ai_agent_database_query_duration_milliseconds` | `query_type` | not set by the application |
 
 #### Gauge Metrics
-```python
-from prometheus_client import Gauge
 
-ai_agent_queue_depth = Gauge(
-    'ai_agent_queue_depth',
-    'Current queue depth'
-)
+| Metric | Labels | Updated by |
+|--------|--------|------------|
+| `ai_agent_queue_depth` | `priority` | `update_queue_metrics` (Redis lists `queue:high`, `queue:medium`, `queue:low`) |
+| `ai_agent_db_connections_active` | none | `update_db_connection_metrics` |
+| `ai_agent_db_connections_idle` | none | `update_db_connection_metrics` |
+| `ai_agent_db_connections_max` | none | `update_db_connection_metrics` |
+| `ai_agent_llm_token_budget_hourly` | none | `set_token_budget` (`HOURLY_TOKEN_BUDGET`) |
+| `ai_agent_customer_satisfaction_score` | none | not set by the application |
+| `ai_agent_confidence_score` | `category` | not set by the application |
+| `ai_agent_cost_budget_monthly` | `category` | `update_cost_budget_tracking` (not called by the application) |
+| `ai_agent_support_agent_cost_savings_dollars` | none | `update_cost_budget_tracking` (not called by the application) |
+| `ai_agent_monthly_cost_savings_dollars` | none | `update_cost_budget_tracking` (not called by the application) |
 
-ai_agent_db_connections_active = Gauge(
-    'ai_agent_db_connections_active',
-    'Active database connections'
-)
+`ai_agent_deployment_version_info` (labels `version`, `commit_sha`,
+`deployed_at`, `python_version`) is set once at startup by `set_deployment_info`.
 
-ai_agent_db_connections_max = Gauge(
-    'ai_agent_db_connections_max',
-    'Maximum database connections'
-)
-
-ai_agent_customer_satisfaction_score = Gauge(
-    'ai_agent_customer_satisfaction_score',
-    'Current CSAT score (0-100)'
-)
-```
+Metrics marked "not set by the application" are declared so that the
+dashboards and alert rules load, but they stay at zero until you feed them
+from your own sources (for example a billing export or a CSAT survey tool).
+Panels and alerts that depend on them show no data until then.
 
 ### Example Instrumentation
 
 ```python
-import time
-from prometheus_client import Counter, Histogram
-from functools import wraps
+from monitoring.metrics_exporter import track_llm_call, track_ticket_processing
 
-# Decorator for timing functions
-def track_duration(histogram):
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            start = time.time()
-            try:
-                return func(*args, **kwargs)
-            finally:
-                duration = (time.time() - start) * 1000  # Convert to ms
-                histogram.observe(duration)
-        return wrapper
-    return decorator
 
-# Usage example
-@track_duration(ai_agent_response_duration_milliseconds)
-async def process_ticket(ticket):
-    # Process ticket logic
-    category = classify_ticket(ticket)
-    
-    # Increment processed counter
-    ai_agent_tickets_processed_total.labels(
-        category=category,
-        environment='production'
-    ).inc()
-    
-    # Generate response
-    response = await generate_response(ticket)
-    
-    if response.confidence > 0.75:
-        ai_agent_tickets_resolved_auto_total.labels(
-            category=category
-        ).inc()
-    else:
-        ai_agent_tickets_escalated_total.labels(
-            category=category,
-            reason='low_confidence'
-        ).inc()
-    
-    return response
+@track_llm_call(provider='anthropic', model='claude-sonnet-5-5')
+async def call_llm(prompt):
+    # Return a dict with a "usage" entry so tokens and cost are tracked:
+    # {"text": "...", "usage": {"input_tokens": 120, "output_tokens": 40}}
+    ...
+
+
+@track_ticket_processing
+async def process_ticket(ticket, *, environment='production'):
+    # Return a dict; these keys drive the ticket counters:
+    # {"category": "billing_inquiry", "auto_resolved": True, "confidence": 0.91}
+    # {"category": "bug_report", "escalated": True, "escalation_reason": "low_confidence"}
+    ...
 ```
+
+The application uses these decorators in `src/core/agent.py` and
+`src/services/llm.py`.
 
 ---
 
@@ -473,26 +406,33 @@ kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 909
 
 ### 4. Simulate Alert Conditions
 
-**Test High Error Rate Alert:**
-
-```bash
-# Increase error rate temporarily
-kubectl exec -it <pod-name> -- curl -X POST http://localhost:8000/test/errors?count=100
-```
+The application has no test or fault injection endpoints, so conditions are
+simulated from the outside.
 
 **Test High Queue Depth:**
 
-```bash
-# Pause ticket processing
-kubectl exec -it <pod-name> -- curl -X POST http://localhost:8000/test/pause-processing
+The queue depth gauge is read every 30 seconds from the Redis lists
+`queue:high`, `queue:medium` and `queue:low` (requires `REDIS_URL`).
 
-# Submit multiple tickets
-for i in {1..600}; do
-  curl -X POST http://localhost:8000/api/v1/tickets -d '{"subject":"Test"}'
+```bash
+# Add 600 entries to the high priority queue (CriticalQueueDepth fires above 500 for 2 minutes)
+for i in $(seq 1 600); do
+  redis-cli -u "$REDIS_URL" RPUSH queue:high "test-$i" > /dev/null
 done
 
-# Resume processing
-kubectl exec -it <pod-name> -- curl -X POST http://localhost:8000/test/resume-processing
+# Clean up
+redis-cli -u "$REDIS_URL" DEL queue:high
+```
+
+**Test Ticket Metrics:**
+
+```bash
+# Submit a ticket and watch ai_agent_tickets_processed_total increase
+curl -X POST http://localhost:8000/api/v1/tickets \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id": "test-1", "subject": "Test", "description": "Monitoring test ticket"}'
+
+curl -s http://localhost:8000/metrics | grep ai_agent_tickets_processed_total
 ```
 
 ---
@@ -522,7 +462,7 @@ kubectl exec -it <pod-name> -- curl -X POST http://localhost:8000/test/resume-pr
 **Solutions:**
 1. Check alert rule syntax:
    ```bash
-   promtool check rules prometheus-alert-rules.yml
+   promtool check rules monitoring/prometheus-alert-rules.yml
    ```
 2. Verify AlertManager is running:
    ```bash
@@ -559,27 +499,29 @@ kubectl exec -it <pod-name> -- curl -X POST http://localhost:8000/test/resume-pr
 **Symptom:** Cost dashboard shows no data
 
 **Solutions:**
-1. Implement AWS Cost Explorer integration:
+1. LLM cost panels need LLM traffic: `ai_agent_llm_api_cost_dollars_total` only
+   increases when the application calls an LLM provider.
+2. The application does not collect infrastructure, vector database or
+   monitoring tool costs. Feed the cost counters declared in
+   `monitoring/metrics_exporter.py` from your billing source. Example with AWS
+   Cost Explorer (requires `boto3`, which is not in `requirements.txt`):
    ```python
    import boto3
-   from prometheus_client import Gauge
-   
-   cost_gauge = Gauge('ai_agent_aws_infrastructure_cost_dollars', 
-                      'AWS infrastructure costs')
-   
-   def update_aws_costs():
+
+   from monitoring.metrics_exporter import aws_infrastructure_cost_dollars
+
+   def add_aws_costs(start: str, end: str) -> None:
+       """Add the AWS cost of a finished period (dates as YYYY-MM-DD) to the counter"""
        ce = boto3.client('ce', region_name='us-east-1')
        response = ce.get_cost_and_usage(
-           TimePeriod={
-               'Start': '2024-01-01',
-               'End': '2024-01-31'
-           },
-           Granularity='MONTHLY',
+           TimePeriod={'Start': start, 'End': end},
+           Granularity='DAILY',
            Metrics=['UnblendedCost']
        )
-       cost = float(response['ResultsByTime'][0]['Total']['UnblendedCost']['Amount'])
-       cost_gauge.set(cost)
+       for day in response['ResultsByTime']:
+           aws_infrastructure_cost_dollars.inc(float(day['Total']['UnblendedCost']['Amount']))
    ```
+   Call it once per finished day so that each day is counted a single time.
 
 ---
 
@@ -637,7 +579,7 @@ Before going live, verify:
 ## Support
 
 For issues or questions:
-- **GitHub Issues**: https://github.com/eliasdphiri/ai-support-agent.git
+- **GitHub Issues**: https://github.com/eliasdphiri/ai-support-agent/issues
 - **Team Slack**: #ai-agent-monitoring
 
 ---

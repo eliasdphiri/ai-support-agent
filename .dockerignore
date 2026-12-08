@@ -1,0 +1,29 @@
+# Keep secrets, version control data and local tooling out of the image
+.env
+.env.*
+.git
+.gitignore
+.dockerignore
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+logs/
+data/
+
+# Not needed at runtime
+tests/
+docs/
+k8s/
+nginx/
+docker-compose.yml
+requirements-dev.txt
+monitoring/grafana/
+monitoring/*.json
+monitoring/*.yml
+monitoring/*.md

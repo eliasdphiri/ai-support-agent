@@ -1,22 +1,25 @@
 version: '3.8'
 
+# Local development stack.
+# Passwords default to local-only values; override them in .env (see .env.example).
+
 services:
   # PostgreSQL Database
+  # The schema is created with: python scripts/init_db.py
   postgres:
     image: postgres:15-alpine
     container_name: ai-agent-postgres
     environment:
       POSTGRES_DB: ai_support_db
       POSTGRES_USER: ai_agent
-      POSTGRES_PASSWORD: xxxxxx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
       POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ai_agent"]
+      test: ["CMD-SHELL", "pg_isready -U ai_agent -d ai_support_db"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -27,13 +30,13 @@ services:
   redis:
     image: redis:7-alpine
     container_name: ai-agent-redis
-    command: redis-server --appendonly yes --requirepass redis_password
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-local_dev_password}
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a ${REDIS_PASSWORD:-local_dev_password} ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -46,22 +49,22 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        - BUILD_DATE=${BUILD_DATE:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}
-        - VCS_REF=${VCS_REF:-$(git rev-parse --short HEAD)}
+        - BUILD_DATE=${BUILD_DATE:-unknown}
+        - VCS_REF=${VCS_REF:-unknown}
     container_name: ai-agent-core
     environment:
       - APP_ENV=development
-      - DATABASE_URL=postgresql://ai_agent:your_password@postgres:5432/ai_support_db
-      - REDIS_URL=redis://:redis_password@redis:6379/0
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - PINECONE_API_KEY=${PINECONE_API_KEY}
+      - DATABASE_URL=postgresql://ai_agent:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/ai_support_db
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-local_dev_password}@redis:6379/0
+      # LLM keys are optional: without them tickets are escalated to a human
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - PINECONE_API_KEY=${PINECONE_API_KEY:-}
     ports:
       - "8000:8000"
       - "9090:9090"  # Prometheus metrics
     volumes:
       - ./src:/app/src
-      - ./logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,31 +76,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-    networks:
-      - ai-agent-network
-    restart: unless-stopped
-
-  # Celery Worker (Background Tasks)
-  celery-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: ai-agent-celery-worker
-    command: celery -A src.tasks worker --loglevel=info --concurrency=4
-    environment:
-      - APP_ENV=development
-      - DATABASE_URL=postgresql://ai_agent:your_password@postgres:5432/ai_support_db
-      - REDIS_URL=redis://:redis_password@redis:6379/0
-      - CELERY_BROKER_URL=redis://:redis_password@redis:6379/1
-      - CELERY_RESULT_BACKEND=redis://:redis_password@redis:6379/2
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-    volumes:
-      - ./src:/app/src
-      - ./logs:/app/logs
-    depends_on:
-      - postgres
-      - redis
     networks:
       - ai-agent-network
     restart: unless-stopped
@@ -115,8 +93,8 @@ services:
     ports:
       - "9091:9090"
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-      - ./monitoring/alerts/prometheus-alert-rules.yml:/etc/prometheus/rules.yml
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus-alert-rules.yml:/etc/prometheus/rules.yml:ro
       - prometheus_data:/prometheus
     networks:
       - ai-agent-network
@@ -128,14 +106,14 @@ services:
     container_name: ai-agent-grafana
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
     ports:
       - "3000:3000"
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
-      - ./monitoring/dashboards:/var/lib/grafana/dashboards
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana-operations-dashboard.json:/var/lib/grafana/dashboards/grafana-operations-dashboard.json:ro
+      - ./monitoring/grafana-cost-dashboard.json:/var/lib/grafana/dashboards/grafana-cost-dashboard.json:ro
     depends_on:
       - prometheus
     networks:
@@ -167,10 +145,8 @@ services:
     container_name: ai-agent-nginx
     ports:
       - "80:80"
-      - "443:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
     depends_on:
       - agent-core
     networks:
@@ -182,7 +158,7 @@ services:
     image: dpage/pgadmin4:8.0
     container_name: ai-agent-pgadmin
     environment:
-      PGADMIN_DEFAULT_EMAIL: eliasdphiri217@gmail.com
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
       PGADMIN_DEFAULT_PASSWORD: admin
       PGADMIN_CONFIG_SERVER_MODE: 'False'
     ports:
@@ -202,7 +178,7 @@ services:
     image: rediscommander/redis-commander:latest
     container_name: ai-agent-redis-commander
     environment:
-      - REDIS_HOSTS=local:redis:6379:0:redis_password
+      - REDIS_HOSTS=local:redis:6379:0:${REDIS_PASSWORD:-local_dev_password}
     ports:
       - "8081:8081"
     depends_on:

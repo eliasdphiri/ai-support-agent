@@ -17,7 +17,7 @@ groups:
           action: auto_rollback
         annotations:
           summary: "Critical: Error rate above 5%"
-          description: "Error rate is {{ $value | humanizePercentage }}. Automatic rollback triggered."
+          description: "Error rate is {{ $value | printf \"%.1f\" }}%. Automatic rollback triggered."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-Error-Rate-Spike"
 
@@ -34,7 +34,7 @@ groups:
           component: api
         annotations:
           summary: "Warning: Error rate above 2%"
-          description: "Error rate is {{ $value | humanizePercentage }}. Monitor closely."
+          description: "Error rate is {{ $value | printf \"%.1f\" }}%. Monitor closely."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
       # Response Time Alerts
@@ -50,7 +50,7 @@ groups:
           action: scale_up
         annotations:
           summary: "Critical: p95 response time above 10s"
-          description: "p95 response time is {{ $value | humanizeDuration }}. Scaling up pods."
+          description: "p95 response time is {{ $value | printf \"%.0f\" }}ms. Scaling up pods."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-high-latency"
 
@@ -65,7 +65,7 @@ groups:
           component: performance
         annotations:
           summary: "Warning: p95 response time above 5s"
-          description: "p95 response time is {{ $value | humanizeDuration }}. Investigate potential bottlenecks."
+          description: "p95 response time is {{ $value | printf \"%.0f\" }}ms. Investigate potential bottlenecks."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
       # AI Resolution Rate Alerts
@@ -83,7 +83,7 @@ groups:
           action: knowledge_base_review
         annotations:
           summary: "Critical: AI resolution rate below 60%"
-          description: "AI resolution rate is {{ $value | humanizePercentage }}. Immediate knowledge base review required."
+          description: "AI resolution rate is {{ $value | printf \"%.1f\" }}%. Immediate knowledge base review required."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-low-resolution-rate"
 
@@ -100,7 +100,7 @@ groups:
           component: ai_engine
         annotations:
           summary: "Warning: AI resolution rate below 65%"
-          description: "AI resolution rate is {{ $value | humanizePercentage }}. Monitor and investigate root cause."
+          description: "AI resolution rate is {{ $value | printf \"%.1f\" }}%. Monitor and investigate root cause."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
       # Queue Depth Alerts
@@ -130,7 +130,7 @@ groups:
 
       # API Cost Alerts
       - alert: CriticalAPICost
-        expr: sum(increase(ai_agent_llm_api_cost_dollars[24h])) > 300
+        expr: sum(increase(ai_agent_llm_api_cost_dollars_total[24h])) > 300
         for: 1m
         labels:
           severity: critical
@@ -143,7 +143,7 @@ groups:
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-cost-overrun"
 
       - alert: WarningAPICost
-        expr: sum(increase(ai_agent_llm_api_cost_dollars[24h])) > 200
+        expr: sum(increase(ai_agent_llm_api_cost_dollars_total[24h])) > 200
         for: 5m
         labels:
           severity: warning
@@ -182,12 +182,12 @@ groups:
           component: availability
         annotations:
           summary: "Warning: System availability below 99.5%"
-          description: "System availability is {{ $value | humanizePercentage }}."
+          description: "System availability is {{ $value | printf \"%.1f\" }}%."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
       # Pod Health
       - alert: PodCrashLooping
-        expr: rate(kube_pod_container_status_restarts_total{pod=~"ai-agent.*"}[15m]) > 0
+        expr: rate(kube_pod_container_status_restarts_total{pod=~"ai-support-agent.*"}[15m]) > 0
         for: 5m
         labels:
           severity: warning
@@ -211,7 +211,7 @@ groups:
           component: database
         annotations:
           summary: "Warning: Database connection pool above 85%"
-          description: "Connection pool utilization is {{ $value | humanizePercentage }}."
+          description: "Connection pool utilization is {{ $value | printf \"%.1f\" }}%."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-db-pool-exhaustion"
 
@@ -220,14 +220,15 @@ groups:
     rules:
       # Customer Satisfaction
       - alert: LowCustomerSatisfaction
-        expr: avg(ai_agent_customer_satisfaction_score) < 85
+        # The gauge reads 0 until a CSAT score has been published, so 0 is ignored
+        expr: avg(ai_agent_customer_satisfaction_score > 0) < 85
         for: 30m
         labels:
           severity: warning
           component: quality
         annotations:
           summary: "Warning: CSAT score below 85%"
-          description: "Customer satisfaction score is {{ $value | humanizePercentage }}."
+          description: "Customer satisfaction score is {{ $value | printf \"%.1f\" }}%."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
       # Escalation Rate Spike
@@ -244,7 +245,7 @@ groups:
           component: quality
         annotations:
           summary: "Warning: Escalation rate above 35%"
-          description: "Escalation rate is {{ $value | humanizePercentage }}. Investigate AI performance."
+          description: "Escalation rate is {{ $value | printf \"%.1f\" }}%. Investigate AI performance."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
 
   - name: ai_agent_resource_alerts
@@ -254,9 +255,9 @@ groups:
       - alert: HighMemoryUsage
         expr: |
           100 * (
-            container_memory_working_set_bytes{pod=~"ai-agent.*"}
+            container_memory_working_set_bytes{pod=~"ai-support-agent.*"}
             /
-            container_spec_memory_limit_bytes{pod=~"ai-agent.*"}
+            container_spec_memory_limit_bytes{pod=~"ai-support-agent.*"}
           ) > 85
         for: 5m
         labels:
@@ -264,14 +265,14 @@ groups:
           component: resources
         annotations:
           summary: "Warning: Pod {{ $labels.pod }} memory usage above 85%"
-          description: "Memory usage is {{ $value | humanizePercentage }}."
+          description: "Memory usage is {{ $value | printf \"%.1f\" }}%."
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-high-memory"
 
       # CPU Usage
       - alert: HighCPUUsage
         expr: |
           100 * (
-            rate(container_cpu_usage_seconds_total{pod=~"ai-agent.*"}[5m])
+            rate(container_cpu_usage_seconds_total{pod=~"ai-support-agent.*"}[5m])
           ) > 80
         for: 10m
         labels:
@@ -279,7 +280,7 @@ groups:
           component: resources
         annotations:
           summary: "Warning: Pod {{ $labels.pod }} CPU usage above 80%"
-          description: "CPU usage is {{ $value | humanizePercentage }}."
+          description: "CPU usage is {{ $value | printf \"%.1f\" }}%."
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-high-cpu"
 
       # Disk Usage
@@ -298,7 +299,7 @@ groups:
           component: infrastructure
         annotations:
           summary: "Warning: Disk usage above 85%"
-          description: "Disk usage on {{ $labels.instance }} is {{ $value | humanizePercentage }}."
+          description: "Disk usage on {{ $labels.instance }} is {{ $value | printf \"%.1f\" }}%."
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-disk-space"
 
   - name: ai_agent_llm_alerts
@@ -318,7 +319,7 @@ groups:
           component: llm
         annotations:
           summary: "Critical: LLM API failure rate above 5%"
-          description: "LLM API failure rate is {{ $value | humanizePercentage }}."
+          description: "LLM API failure rate is {{ $value | printf \"%.1f\" }}%."
           dashboard: "https://github.com/eliasdphiri/ai-support-agent/wiki/Operations-Dashboard"
           runbook: "https://github.com/eliasdphiri/ai-support-agent/wiki/Runbook-llm-api-failures"
 
@@ -343,7 +344,7 @@ groups:
           (
             sum(increase(ai_agent_llm_tokens_total[1h]))
             /
-            ai_agent_llm_token_budget_hourly
+            max(ai_agent_llm_token_budget_hourly)
           ) > 0.9
         for: 5m
         labels:

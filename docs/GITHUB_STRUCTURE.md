@@ -1,169 +1,66 @@
 # AI Customer Support Agent - GitHub Repository Structure
 
-Complete production-ready repository structure for hosting on GitHub.
+Layout of the repository as it is hosted on GitHub.
 
 ```
-ai-customer-support-agent/
+ai-support-agent/
 
  README.md                                    # Main project documentation
  LICENSE                                      # MIT License
  .gitignore                                   # Git ignore rules
+ .dockerignore                                # Docker ignore rules
  .env.example                                 # Environment variables template
  requirements.txt                             # Python production dependencies
  requirements-dev.txt                         # Python development dependencies
+ pytest.ini                                   # Pytest configuration
  Dockerfile                                   # Production Docker image
  docker-compose.yml                           # Local development environment
- setup.py                                     # Python package configuration
- pyproject.toml                               # Modern Python project config
-
- .github/                                     # GitHub-specific files
-    workflows/                               # CI/CD workflows
-       ci.yml                               # Continuous Integration
-       cd.yml                               # Continuous Deployment
-       security-scan.yml                    # Security scanning
-       pr-checks.yml                        # Pull request validation
-    ISSUE_TEMPLATE/                          # Issue templates
-       bug_report.md
-       feature_request.md
-       question.md
-    pull_request_template.md                 # PR template
-    CODEOWNERS                               # Code ownership rules
 
  docs/                                        # Documentation
-    ARCHITECTURE.md                          # System architecture
-    API.md                                   # API documentation
-    DEPLOYMENT.md                            # Deployment guide
+    GITHUB_STRUCTURE.md                      # This file
     MONITORING_SETUP.md                      # Monitoring setup guide
-    CONTRIBUTING.md                          # Contribution guidelines
-    SECURITY.md                              # Security policy
-    CHANGELOG.md                             # Version history
-    diagrams/                                # Architecture diagrams
-        system-architecture.png
-        data-flow.png
-        deployment-architecture.png
 
  src/                                         # Application source code
     __init__.py
     main.py                                  # FastAPI application entry point
     config.py                                # Configuration management
-    dependencies.py                          # Dependency injection
-   
-    api/                                     # API layer
-       __init__.py
-       routes/                              # API route handlers
-          __init__.py
-          tickets.py                       # Ticket endpoints
-          health.py                        # Health check endpoints
-          admin.py                         # Admin endpoints
-          webhooks.py                      # Webhook endpoints
-       middleware/                          # API middleware
-          __init__.py
-          auth.py                          # Authentication
-          rate_limit.py                    # Rate limiting
-          logging.py                       # Request logging
-          error_handler.py                 # Error handling
-       schemas/                             # Pydantic models
-           __init__.py
-           ticket.py
-           customer.py
-           response.py
+    schemas.py                               # Pydantic request models
+    database.py                              # Ticket storage (PostgreSQL or in-memory)
+    cache.py                                 # Redis client
    
     core/                                    # Core business logic
        __init__.py
-       agent.py                             # AI agent orchestrator
-       classifier.py                        # Ticket classification
-       knowledge_base.py                    # Knowledge base manager
-       escalation.py                        # Escalation logic
-       sentiment.py                         # Sentiment analysis
+       agent.py                             # Ticket classification, reply and escalation
    
     services/                                # External service integrations
        __init__.py
-       llm/                                 # LLM providers
-          __init__.py
-          anthropic.py                     # Claude integration
-          openai.py                        # OpenAI integration
-          base.py                          # Base LLM interface
-       vector_db/                           # Vector database
-          __init__.py
-          pinecone.py                      # Pinecone client
-          embeddings.py                    # Embedding generation
-       email.py                             # Email integration
-       slack.py                             # Slack integration
-       aws.py                               # AWS services
-   
-    database/                                # Database layer
-       __init__.py
-       models.py                            # SQLAlchemy models
-       session.py                           # Database session management
-       migrations/                          # Alembic migrations
-          env.py
-          script.py.mako
-          versions/
-              001_initial_schema.py
-       repositories/                        # Data access layer
-           __init__.py
-           ticket.py
-           customer.py
-           knowledge_base.py
-   
-    cache/                                   # Caching layer
-       __init__.py
-       redis_client.py                      # Redis client
-       decorators.py                        # Cache decorators
-   
-    tasks/                                   # Background tasks
-       __init__.py
-       celery_app.py                        # Celery configuration
-       email_processing.py                  # Email processing tasks
-       knowledge_update.py                  # KB update tasks
-       metrics_aggregation.py               # Metrics tasks
+       llm.py                               # LLM providers (Anthropic, OpenAI fallback)
    
     utils/                                   # Utility functions
         __init__.py
         logging.py                           # Logging configuration
-        security.py                          # Security utilities
-        validators.py                        # Input validation
-        helpers.py                           # General helpers
 
  scripts/                                     # Operational scripts
     init_db.py                               # Database initialization
-    seed_data.py                             # Sample data seeding
-    migrate.sh                               # Migration runner
-    backup.sh                                # Backup script
-    deploy.sh                                # Deployment script
 
  tests/                                       # Test suite
-    __init__.py
-    conftest.py                              # Pytest configuration
-    fixtures/                                # Test fixtures
-       __init__.py
-       database.py
-       mock_data.py
-    unit/                                    # Unit tests
-       __init__.py
-       test_agent.py
-       test_classifier.py
-       test_knowledge_base.py
-    integration/                             # Integration tests
-       __init__.py
-       test_api.py
-       test_database.py
-       test_llm_integration.py
-    e2e/                                     # End-to-end tests
-        __init__.py
-        test_ticket_flow.py
+    conftest.py                              # Pytest configuration and fixtures
+    test_config.py                           # Settings and placeholder handling
+    test_health.py                           # Root, health and metrics endpoints
+    test_tickets.py                          # Ticket API with mocked LLM providers
+    test_database.py                         # Ticket storage
+    test_metrics.py                          # Metrics exporter, dashboards and alert rules
+    test_deployment_files.py                 # Dockerfile, Compose and Kubernetes consistency
 
  monitoring/                                  # Monitoring & observability
-    README.md                                # Monitoring package overview
-    dashboards/                              # Grafana dashboards
-       grafana-operations-dashboard.json    # Operations dashboard
-       grafana-cost-dashboard.json          # Cost monitoring dashboard
-    alerts/                                  # Alert configurations
-       prometheus-alert-rules.yml           # Prometheus alerts
-    exporters/                               # Metrics exporters
-       metrics_exporter.py                  # Prometheus exporter
-    prometheus.yml                           # Prometheus config
-    grafana/                                 # Grafana provisioning
+    MONITORING_PACKAGE_README.md             # Monitoring package overview
+    __init__.py
+    metrics_exporter.py                      # Prometheus metrics definitions and helpers
+    grafana-operations-dashboard.json        # Operations dashboard
+    grafana-cost-dashboard.json              # Cost monitoring dashboard
+    prometheus-alert-rules.yml               # Prometheus alerts
+    prometheus.yml                           # Prometheus config (docker-compose)
+    grafana/                                 # Grafana provisioning (docker-compose)
         provisioning/
             datasources/
                prometheus.yml
@@ -171,62 +68,15 @@ ai-customer-support-agent/
                 dashboards.yml
 
  k8s/                                         # Kubernetes manifests
-    README.md                                # K8s deployment guide
     namespace.yaml                           # Namespace definition
     secrets.yaml                             # Secrets (template)
     configmap.yaml                           # Configuration
-    deployment.yaml                          # Main deployment
+    deployment.yaml                          # Deployment, HPA, ServiceAccount, PodDisruptionBudget
     service.yaml                             # Service definitions
     ingress.yaml                             # Ingress rules
-    hpa.yaml                                 # Horizontal Pod Autoscaler
-    pdb.yaml                                 # Pod Disruption Budget
-    serviceaccount.yaml                      # Service account
-    rbac.yaml                                # RBAC rules
-    dependencies/                            # External dependencies
-        postgres.yaml                        # PostgreSQL StatefulSet
-        redis.yaml                           # Redis deployment
-        prometheus.yaml                      # Prometheus operator
-
- terraform/                                   # Infrastructure as Code
-    main.tf                                  # Main Terraform config
-    variables.tf                             # Variable definitions
-    outputs.tf                               # Output values
-    backend.tf                               # Remote state config
-    modules/                                 # Terraform modules
-       eks/                                 # EKS cluster module
-          main.tf
-          variables.tf
-          outputs.tf
-       rds/                                 # RDS module
-          main.tf
-          variables.tf
-          outputs.tf
-       vpc/                                 # VPC module
-           main.tf
-           variables.tf
-           outputs.tf
-    environments/                            # Environment configs
-        dev/
-           terraform.tfvars
-        staging/
-           terraform.tfvars
-        production/
-            terraform.tfvars
 
  nginx/                                       # Nginx configuration
-    nginx.conf                               # Main Nginx config
-    ssl/                                     # SSL certificates
-        cert.pem
-        key.pem
-
- .pre-commit-config.yaml                      # Pre-commit hooks
- .dockerignore                                # Docker ignore rules
- .editorconfig                                # Editor configuration
- pytest.ini                                   # Pytest configuration
- mypy.ini                                     # Type checking config
- .flake8                                      # Flake8 config
- .bandit                                      # Bandit security config
- locustfile.py                                # Load testing script
+     nginx.conf                               # Reverse proxy config (docker-compose)
 ```
 
 ## Key Files Description
@@ -241,47 +91,29 @@ ai-customer-support-agent/
 - **docker-compose.yml**: Local development environment with all services
 
 ### Source Code (`src/`)
-- **main.py**: FastAPI application entry point
-- **api/**: REST API layer with routes, middleware, schemas
-- **core/**: Core business logic (agent, classifier, KB)
-- **services/**: External service integrations (LLM, vector DB, email)
-- **database/**: Data layer with models, migrations, repositories
-- **tasks/**: Celery background tasks
+- **main.py**: FastAPI application entry point (`/`, `/health`, `/metrics`, `/api/v1/tickets`)
+- **config.py**: Settings loaded from environment variables
+- **core/**: Core business logic (ticket classification, reply, escalation decision)
+- **services/**: External service integrations (LLM providers)
+- **database.py**: Ticket storage in PostgreSQL, with an in-memory fallback
+- **cache.py**: Redis client used for queue depth metrics
 - **utils/**: Common utilities
 
 ### Testing (`tests/`)
-- **unit/**: Fast, isolated unit tests
-- **integration/**: Component integration tests
-- **e2e/**: Full end-to-end user flow tests
 - **conftest.py**: Shared test configuration and fixtures
+- **test_*.py**: Tests that run without network access or credentials (`pytest`)
+- The PostgreSQL round trip in `test_database.py` runs only when `TEST_DATABASE_URL` is set
 
-### Infrastructure (`k8s/`, `terraform/`)
+### Infrastructure (`k8s/`)
 - **k8s/**: Kubernetes manifests for deployment
-- **terraform/**: AWS infrastructure as code
 
 ### Monitoring (`monitoring/`)
-- **dashboards/**: Grafana dashboard JSON files
-- **alerts/**: Prometheus alert rules
-- **exporters/**: Custom metrics exporters
+- **grafana-*.json**: Grafana dashboard JSON files
+- **prometheus-alert-rules.yml**: Prometheus alert rules
+- **metrics_exporter.py**: Prometheus metrics used by the application
 
 ### Documentation (`docs/`)
-- Architecture diagrams and detailed documentation
-- API specifications
-- Deployment guides
-- Contributing guidelines
-
-## File Counts by Directory
-
-```
-Total files: ~150+
- src/           ~50 files (application code)
- tests/         ~30 files (test suite)
- docs/          ~15 files (documentation)
- k8s/           ~15 files (Kubernetes)
- monitoring/    ~10 files (observability)
- terraform/     ~20 files (infrastructure)
- other          ~20 files (configs, scripts)
-```
+- Repository structure and monitoring setup guide
 
 ## Git Branching Strategy
 
@@ -294,34 +126,12 @@ main                  # Production-ready code
  release/*         # Release preparation
 ```
 
-## CI/CD Pipeline
-
-```
-.github/workflows/
- ci.yml           # Runs on every push
-    Lint (black, flake8, mypy)
-    Security scan (bandit, safety)
-    Unit tests
-    Build Docker image
-
- cd.yml           # Runs on main branch
-    Build production image
-    Push to registry
-    Deploy to staging
-    Deploy to production (manual approval)
-
- pr-checks.yml    # Runs on pull requests
-     All CI checks
-     Integration tests
-     Code coverage check
-```
-
 ## Quick Setup Commands
 
 ```bash
 # Clone repository
-git clone https://github.com/eliasdphiri/ai-customer-support-agent.git
-cd ai-customer-support-agent
+git clone https://github.com/eliasdphiri/ai-support-agent.git
+cd ai-support-agent
 
 # Local development setup
 cp .env.example .env
@@ -379,8 +189,6 @@ kubectl logs -f deployment/ai-support-agent -n ai-support
 ### Badges to Add to README
 
 ```markdown
-[![CI](https://github.com/eliasdphiri/ai-support-agent/workflows/CI/badge.svg)](https://github.com/eliasdphiri/ai-support-agent/actions)
-[![Coverage](https://codecov.io/gh/eliasdphiri/ai-support-agent/branch/main/graph/badge.svg)](https://codecov.io/gh/eliasdphiri/ai-support-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Docker](https://img.shields.io/badge/docker-ready-brightgreen.svg)](https://hub.docker.com/)

@@ -28,7 +28,7 @@ metadata:
     
     # CORS
     nginx.ingress.kubernetes.io/enable-cors: "true"
-    nginx.ingress.kubernetes.io/cors-allow-origin: "https://ai-support.krootenterprises.com"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://support.example.com"
     nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
     nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,X-CustomHeader,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Authorization"
     
@@ -41,11 +41,11 @@ metadata:
 spec:
   tls:
     - hosts:
-        - api-ai-support.krootenterprises.com
+        - api.support.example.com
       secretName: ai-agent-tls-cert
   
   rules:
-    - host: api-ai-support.krootenterprises.com
+    - host: api.support.example.com
       http:
         paths:
           # API endpoints
@@ -90,7 +90,7 @@ metadata:
     nginx.ingress.kubernetes.io/whitelist-source-range: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 spec:
   rules:
-    - host: ai-agent-internal.krootenterprises.local
+    - host: ai-agent-internal.example.internal
       http:
         paths:
           - path: /metrics

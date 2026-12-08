@@ -1,0 +1,10 @@
+# Loads the dashboard JSON files that docker-compose mounts into the container
+apiVersion: 1
+
+providers:
+  - name: ai-support-agent
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

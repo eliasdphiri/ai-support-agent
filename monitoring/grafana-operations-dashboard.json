@@ -13,7 +13,7 @@
       {
         "datasource": "Prometheus",
         "enable": true,
-        "expr": "changes(ai_agent_deployment_version[5m]) > 0",
+        "expr": "ai_agent_deployment_version_info unless ai_agent_deployment_version_info offset 5m",
         "iconColor": "rgba(255, 96, 96, 1)",
         "name": "Deployments",
         "tagKeys": "version",
@@ -313,7 +313,7 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_llm_api_cost_dollars[24h]))",
+          "expr": "sum(increase(ai_agent_llm_api_cost_dollars_total[24h]))",
           "refId": "A"
         }
       ],
@@ -911,7 +911,7 @@
           "refId": "A"
         },
         {
-          "expr": "sum(rate(ai_agent_llm_api_cost_dollars[5m])) * 60",
+          "expr": "sum(rate(ai_agent_llm_api_cost_dollars_total[5m])) * 60",
           "legendFormat": "Cost/min",
           "refId": "B"
         }

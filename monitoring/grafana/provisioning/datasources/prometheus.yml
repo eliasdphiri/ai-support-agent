@@ -1,0 +1,10 @@
+# Grafana data source for the local docker-compose stack.
+# The dashboards reference the data source by the name "Prometheus".
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true

@@ -70,7 +70,7 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_total_monthly_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_total_monthly_cost_dollars_total[30d]))",
           "refId": "A"
         }
       ],
@@ -129,7 +129,7 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_llm_api_cost_dollars[24h]))",
+          "expr": "sum(increase(ai_agent_llm_api_cost_dollars_total[24h]))",
           "refId": "A"
         }
       ],
@@ -188,7 +188,7 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_aws_infrastructure_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_aws_infrastructure_cost_dollars_total[30d]))",
           "refId": "A"
         }
       ],
@@ -322,27 +322,27 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(rate(ai_agent_llm_api_cost_dollars[1h])) * 24",
+          "expr": "sum(rate(ai_agent_llm_api_cost_dollars_total[1h])) * 86400",
           "legendFormat": "LLM API",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(ai_agent_aws_compute_cost_dollars[1h])) * 24",
+          "expr": "sum(rate(ai_agent_aws_compute_cost_dollars_total[1h])) * 86400",
           "legendFormat": "AWS Compute (EKS)",
           "refId": "B"
         },
         {
-          "expr": "sum(rate(ai_agent_aws_database_cost_dollars[1h])) * 24",
+          "expr": "sum(rate(ai_agent_aws_database_cost_dollars_total[1h])) * 86400",
           "legendFormat": "AWS Database (RDS)",
           "refId": "C"
         },
         {
-          "expr": "sum(rate(ai_agent_vector_db_cost_dollars[1h])) * 24",
+          "expr": "sum(rate(ai_agent_vector_db_cost_dollars_total[1h])) * 86400",
           "legendFormat": "Vector DB (Pinecone)",
           "refId": "D"
         },
         {
-          "expr": "sum(rate(ai_agent_monitoring_cost_dollars[1h])) * 24",
+          "expr": "sum(rate(ai_agent_monitoring_cost_dollars_total[1h])) * 86400",
           "legendFormat": "Monitoring Tools",
           "refId": "E"
         }
@@ -394,22 +394,22 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_llm_api_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_llm_api_cost_dollars_total[30d]))",
           "legendFormat": "LLM API ($1,200)",
           "refId": "A"
         },
         {
-          "expr": "sum(increase(ai_agent_aws_infrastructure_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_aws_infrastructure_cost_dollars_total[30d]))",
           "legendFormat": "AWS Infrastructure ($800)",
           "refId": "B"
         },
         {
-          "expr": "sum(increase(ai_agent_vector_db_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_vector_db_cost_dollars_total[30d]))",
           "legendFormat": "Vector Database ($300)",
           "refId": "C"
         },
         {
-          "expr": "sum(increase(ai_agent_monitoring_cost_dollars[30d]))",
+          "expr": "sum(increase(ai_agent_monitoring_cost_dollars_total[30d]))",
           "legendFormat": "Monitoring ($200)",
           "refId": "D"
         }
@@ -504,7 +504,7 @@
           "refId": "A"
         },
         {
-          "expr": "sum(rate(ai_agent_llm_api_cost_dollars[5m])) / sum(rate(ai_agent_tickets_processed_total[5m]))",
+          "expr": "sum(rate(ai_agent_llm_api_cost_dollars_total[5m])) / sum(rate(ai_agent_tickets_processed_total[5m]))",
           "legendFormat": "Cost per Ticket",
           "refId": "B"
         }
@@ -579,12 +579,12 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(increase(ai_agent_llm_api_cost_dollars{provider=\"anthropic\"}[1d]))",
+          "expr": "sum(increase(ai_agent_llm_api_cost_dollars_total{provider=\"anthropic\"}[1d]))",
           "legendFormat": "Claude (Anthropic)",
           "refId": "A"
         },
         {
-          "expr": "sum(increase(ai_agent_llm_api_cost_dollars{provider=\"openai\"}[1d]))",
+          "expr": "sum(increase(ai_agent_llm_api_cost_dollars_total{provider=\"openai\"}[1d]))",
           "legendFormat": "GPT-4 (OpenAI)",
           "refId": "B"
         }
@@ -833,17 +833,17 @@
       "pluginVersion": "8.0.0",
       "targets": [
         {
-          "expr": "sum(rate(ai_agent_total_monthly_cost_dollars[1d]))",
+          "expr": "sum(increase(ai_agent_total_monthly_cost_dollars_total[1d]))",
           "legendFormat": "Total Operational Cost",
           "refId": "A"
         },
         {
-          "expr": "ai_agent_support_agent_cost_savings_dollars / 30",
+          "expr": "max(ai_agent_support_agent_cost_savings_dollars) / 30",
           "legendFormat": "Support Staffing Savings",
           "refId": "B"
         },
         {
-          "expr": "(ai_agent_support_agent_cost_savings_dollars / 30) - sum(rate(ai_agent_total_monthly_cost_dollars[1d]))",
+          "expr": "(max(ai_agent_support_agent_cost_savings_dollars) / 30) - sum(increase(ai_agent_total_monthly_cost_dollars_total[1d]))",
           "legendFormat": "Net Savings",
           "refId": "C"
         }

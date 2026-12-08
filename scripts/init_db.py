@@ -7,6 +7,9 @@ It creates all necessary tables, indexes, and initial data.
 
 Usage:
     python scripts/init_db.py
+
+The connection string is read from the DATABASE_URL environment variable (or .env).
+The script is idempotent: it can be run again on an existing database.
 """
 
 import os
@@ -16,16 +19,26 @@ from pathlib import Path
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import asyncio
-from datetime import datetime
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.engine import make_url
 from dotenv import load_dotenv
 
 # Load environment variables
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://ai_agent:your_password@localhost:5432/ai_support_db")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://ai_agent:local_dev_password@localhost:5432/ai_support_db",
+)
+
+
+def make_engine_url(database_url: str):
+    """Parse the URL and pin the psycopg2 driver listed in requirements.txt"""
+    url = make_url(database_url)
+    if url.drivername in ("postgresql", "postgres"):
+        url = url.set(drivername="postgresql+psycopg2")
+    return url
+
 
 # Database schema
 SCHEMA_SQL = """
@@ -297,32 +310,27 @@ def init_database():
     print("=" * 80)
     print("AI Customer Support Agent - Database Initialization")
     print("=" * 80)
-    print(f"\nConnecting to database: {DATABASE_URL.split('@')[1] if '@' in DATABASE_URL else 'localhost'}")
-    
+
     try:
+        url = make_engine_url(DATABASE_URL)
+        print(f"\nConnecting to database: {url.render_as_string(hide_password=True)}")
+
         # Create engine
-        engine = create_engine(DATABASE_URL)
-        
+        engine = create_engine(url)
+
         # Test connection
         with engine.connect() as conn:
             result = conn.execute(text("SELECT version();"))
             version = result.fetchone()[0]
-            print(f"✓ Connected to PostgreSQL: {version.split(',')[0]}\n")
-        
-        # Execute schema
+            print(f"[OK] Connected to PostgreSQL: {version.split(',')[0]}\n")
+
+        # Execute the schema as one script in a single transaction. The script
+        # must not be split on ';' because the PL/pgSQL function bodies contain
+        # semicolons. Any error rolls the whole transaction back.
         print("Creating database schema...")
-        with engine.connect() as conn:
-            # Split and execute statements
-            statements = [s.strip() for s in SCHEMA_SQL.split(';') if s.strip()]
-            
-            for i, statement in enumerate(statements, 1):
-                if statement:
-                    try:
-                        conn.execute(text(statement))
-                        conn.commit()
-                    except Exception as e:
-                        print(f"  Warning on statement {i}: {str(e)[:100]}")
-        
+        with engine.begin() as conn:
+            conn.execute(text(SCHEMA_SQL))
+
         # Verify tables
         with engine.connect() as conn:
             result = conn.execute(text(
@@ -330,18 +338,18 @@ def init_database():
                 "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
             ))
             tables = [row[0] for row in result]
-            
-            print(f"\n✓ Database initialized successfully!")
-            print(f"\nCreated tables ({len(tables)}):")
+
+            print("\n[OK] Database initialized successfully!")
+            print(f"\nTables in schema ({len(tables)}):")
             for table in sorted(tables):
                 print(f"  - {table}")
-        
+
         print("\n" + "=" * 80)
         print("Database is ready for use!")
         print("=" * 80)
-        
+
     except Exception as e:
-        print(f"\n✗ Error initializing database: {e}")
+        print(f"\n[ERROR] Error initializing database: {e}")
         sys.exit(1)
 
 

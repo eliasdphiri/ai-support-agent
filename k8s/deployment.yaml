@@ -80,24 +80,12 @@ spec:
               containerPort: 9090
               protocol: TCP
           
+          # ConfigMap values (every key is a setting in src/config.py)
+          envFrom:
+            - configMapRef:
+                name: ai-agent-config
+
           env:
-            # ConfigMap values
-            - name: APP_ENV
-              valueFrom:
-                configMapKeyRef:
-                  name: ai-agent-config
-                  key: APP_ENV
-            - name: LOG_LEVEL
-              valueFrom:
-                configMapKeyRef:
-                  name: ai-agent-config
-                  key: LOG_LEVEL
-            - name: API_WORKERS
-              valueFrom:
-                configMapKeyRef:
-                  name: ai-agent-config
-                  key: API_WORKERS
-            
             # Secret values
             - name: DATABASE_URL
               valueFrom:

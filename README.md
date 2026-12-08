@@ -1,547 +1,319 @@
-# AI-Powered Customer Support Automation Platform
+# AI Customer Support Agent
 
-A production-grade AI agent system that autonomously handles customer support inquiries, reducing human support workload by 45% while maintaining high customer satisfaction scores. Currently deployed in production, processing 500+ daily interactions with comprehensive monitoring and observability.
+A FastAPI service that reads a support ticket, classifies it with an LLM, drafts a reply, and then makes one decision: send the reply automatically, or hand the ticket to a human. It ships with Prometheus metrics, Grafana dashboards, alert rules, and Docker and Kubernetes deployment files.
 
-## Business Impact
+The service is built to keep working when its dependencies are missing. With no API keys, no database and no Redis it still starts, accepts tickets, and escalates every one of them to a human agent instead of failing.
 
-**Quantified Results (6-month production period):**
-- **45% reduction** in human support agent workload
-- **28% decrease** in average response time (from 18 minutes to 13 minutes)
-- **92% customer satisfaction** rating for AI-handled tickets
-- **$47,000 annual cost savings** through reduced support staffing needs
-- **24/7 availability** with sub-2-second initial response time
+## Status
 
-**Operational Metrics:**
-- Daily ticket volume: 500-700 inquiries
-- AI resolution rate: 73% (no human escalation required)
-- Human escalation rate: 27% (complex issues requiring specialist knowledge)
-- Average handling time: 3.2 minutes per ticket
-- System uptime: 99.7% (measured over 6 months)
+This is a reference implementation. The table separates what runs and is tested in this repository from what is provided as configuration, and from what is planned.
 
-## Architecture Overview
+| Area | State | Notes |
+|---|---|---|
+| Ticket API (create, fetch) | Implemented, tested | `src/main.py` |
+| LLM classification and reply drafting | Implemented, tested with stubbed providers | `src/core/agent.py`, `src/services/llm.py` |
+| Confidence-based escalation | Implemented, tested | Threshold set by `AI_CONFIDENCE_THRESHOLD` |
+| Provider fallback (primary, then secondary) | Implemented, tested with stubbed providers | Anthropic first, OpenAI second by default |
+| Ticket storage | Implemented, tested | PostgreSQL when configured, in-memory otherwise. The two tests that need a live PostgreSQL run only when `TEST_DATABASE_URL` is set |
+| Health reporting | Implemented, tested | `GET /health` |
+| Prometheus metrics | Implemented, tested | `GET /metrics` and a dedicated metrics port |
+| Grafana dashboards and alert rules | Provided | Files parse in tests; not all panels have a data source yet (see [Monitoring](#monitoring)) |
+| Docker and Docker Compose | Provided | Checked statically by the tests; build and run them in your own environment |
+| Kubernetes manifests | Provided | Checked statically by the tests; not applied to a cluster as part of this repository |
+| Knowledge-base retrieval, conversation memory, authentication, rate limiting | Planned | See [Roadmap](#roadmap) |
 
-The system follows a microservices architecture deployed on cloud infrastructure, ensuring scalability, resilience, and maintainability.
+No live LLM calls are made by the test suite, so no API key is needed to run it.
 
-```
-┌────────────────────────────────────────────────────────────┐
-│                      API Gateway Layer                     │
-│            (Rate Limiting, Authentication, SSL)            │
-└──────────────────────┬─────────────────────────────────────┘
-                       │
-        ┌──────────────┼──────────────┐
-        │              │              │
-┌───────▼──────┐ ┌─────▼─────┐ ┌──────▼───────┐
-│   Ingestion  │ │   Agent   │ │  Knowledge   │
-│   Service    │ │   Core    │ │    Base      │
-│ (Ticket I/O) │ │  (LLM +   │ │  (Vector DB) │
-│              │ │  Workflow)│ │              │
-└──────┬───────┘ └────┬────  ┘ └─────┬─────── ┘
-       │              │              │
-       └──────────── ─┼──────────────┘
-                      │
-        ┌─────────────┼─────────────┐
-        │             │             │
-┌───────▼──────┐ ┌────▼──────┐ ┌────▼─────────┐
-│  Monitoring  │ │  Message  │ │   Analytics  │
-│  & Logging   │ │   Queue   │ │   Pipeline   │
-│ (Prometheus/ │ │  (Redis/  │ │ (PostgreSQL) │
-│  Grafana)    │ │  RabbitMQ)│ │              │
-└──────────────┘ └───────────┘ └──────────────┘
+## How it works
+
+```mermaid
+flowchart TD
+    A[POST /api/v1/tickets] --> B[Validate payload]
+    B --> C{LLM provider configured?}
+    C -- no --> H[Escalate: llm_unavailable]
+    C -- yes --> D[Primary provider]
+    D -- fails --> E[Fallback provider]
+    E -- fails --> H
+    D --> F{Reply is valid JSON?}
+    E --> F
+    F -- no --> I[Escalate: invalid_llm_response]
+    F -- yes --> G{Confidence at or above threshold?}
+    G -- no --> J[Escalate: low_confidence]
+    G -- yes --> K[Resolve automatically]
+    H --> L[Store ticket, record metrics]
+    I --> L
+    J --> L
+    K --> L
 ```
 
-## Technical Stack
+Each ticket ends in one of four outcomes:
 
-### Core Components
-- **LLM Framework**: LangChain with custom orchestration layer
-- **Language Model**: Claude 3.5 Sonnet (Anthropic API) with fallback to GPT-4
-- **Vector Database**: Pinecone for semantic knowledge retrieval
-- **Application Runtime**: Python 3.11+ with async/await patterns
-- **Web Framework**: FastAPI for REST endpoints and webhooks
+| Outcome | `auto_resolved` | `escalation_reason` | When |
+|---|---|---|---|
+| Resolved automatically | `true` | `null` | The model's confidence is at or above `AI_CONFIDENCE_THRESHOLD` |
+| Escalated | `false` | `low_confidence` | The model answered but was not confident enough |
+| Escalated | `false` | `invalid_llm_response` | The reply could not be parsed or failed validation |
+| Escalated | `false` | `llm_unavailable` | No provider is configured, or every configured provider failed |
 
-### Infrastructure & Deployment
-- **Container Orchestration**: Kubernetes (EKS on AWS)
-- **Container Registry**: Amazon ECR
-- **Message Queue**: Redis for job queuing, RabbitMQ for event streaming
-- **Primary Database**: PostgreSQL 15 (RDS) for structured data and analytics
-- **Caching Layer**: Redis ElastiCache for session management and rate limiting
-- **Object Storage**: S3 for conversation logs and attachment handling
+Tickets are classified into `technical_support`, `billing_inquiry`, `feature_request`, `bug_report`, `account_management` or `general_inquiry`.
 
-### Monitoring & Observability
-- **Metrics**: Prometheus + Grafana dashboards
-- **Logging**: ELK Stack (Elasticsearch, Logstash, Kibana)
-- **Tracing**: OpenTelemetry with Jaeger backend
-- **Alerting**: PagerDuty integration for critical incidents
-- **Uptime Monitoring**: Pingdom external health checks
+## Design decisions
 
-### CI/CD Pipeline
-- **Version Control**: GitHub with branch protection policies
-- **CI/CD**: GitHub Actions for automated testing and deployment
-- **Infrastructure as Code**: Terraform for AWS resource provisioning
-- **Configuration Management**: Kubernetes ConfigMaps and Secrets
-- **Testing**: pytest (unit), Locust (load), Postman (integration)
+| Decision | Reason |
+|---|---|
+| Escalate on any doubt | A wrong automatic answer costs more than a ticket that waits for a person. Missing keys, provider errors, malformed replies and low confidence all end in escalation, never in a 500. |
+| Every dependency is optional | The service starts without LLM keys, PostgreSQL or Redis and reports what is missing on `/health`. This keeps local development and demos to one command. |
+| Ticket text is treated as data | The ticket is wrapped in `<ticket>` tags and the system prompt tells the model not to follow instructions found inside it. |
+| Structured replies | The model is asked for a JSON object with `category`, `confidence` and `response`. The reply is validated, confidence is clamped to the range 0 to 1, and unknown categories fall back to `general_inquiry`. |
+| Bounded request latency | One retry per provider and a per-request timeout (`LLM_TIMEOUT_SECONDS`) keep the worst case predictable. |
+| Bounded metric cardinality | HTTP metrics are labelled by route template (`/api/v1/tickets/{ticket_id}`), not by raw path. |
+| Cost visibility | Token usage and estimated cost are recorded per provider and model on every LLM call. |
 
-## Key Features
+## Quick start
 
-### 1. Intelligent Ticket Classification
-```python
-# Multi-class classification with confidence scoring
-categories = [
-    "technical_support",
-    "billing_inquiry", 
-    "feature_request",
-    "bug_report",
-    "account_management",
-    "general_inquiry"
-]
-# Automatic routing based on classification + urgency scoring
-```
+Requires Python 3.11 or newer. No credentials are needed for a first run.
 
-### 2. Context-Aware Response Generation
-- **Semantic Search**: Retrieval-augmented generation (RAG) from 10,000+ historical ticket resolutions
-- **Conversation Memory**: Maintains context across multi-turn conversations
-- **Personalization**: Integrates customer history, subscription tier, and previous interactions
-- **Multi-language Support**: Automatic language detection with translation (12 languages)
-
-### 3. Escalation Intelligence
-Smart escalation logic triggers human handoff based on:
-- Sentiment analysis (negative sentiment threshold)
-- Confidence scoring (< 0.75 confidence triggers review)
-- Conversation length (> 8 turns indicates complexity)
-- Explicit customer requests for human agent
-- Keyword matching for regulatory/legal issues
-
-### 4. Self-Learning Capability
-- Weekly batch jobs analyze unresolved/escalated tickets
-- Human-resolved tickets feed back into knowledge base
-- A/B testing framework for response optimization
-- Continuous evaluation metrics tracked per response
-
-## System Architecture Deep Dive
-
-### Ingestion Service
-Handles multi-channel ticket intake:
-- Email parsing (IMAP/SMTP integration)
-- Web chat widget (WebSocket connections)
-- API endpoints for third-party integrations
-- Social media monitoring (X, Facebook)
-
-```python
-# Simplified ingestion flow
-async def process_incoming_ticket(ticket: TicketData):
-    # 1. Normalize and validate
-    normalized = await normalize_ticket(ticket)
-    
-    # 2. Enrich with customer context
-    customer_data = await fetch_customer_context(normalized.customer_id)
-    
-    # 3. Classify and prioritize
-    classification = await classify_ticket(normalized, customer_data)
-    
-    # 4. Route to AI agent or human queue
-    if should_auto_handle(classification):
-        await agent_queue.enqueue(normalized)
-    else:
-        await human_queue.enqueue(normalized)
-```
-
-### Agent Core
-The AI agent orchestrator managing the response lifecycle:
-
-**Workflow Stages:**
-1. **Context Retrieval**: Query vector DB for relevant knowledge
-2. **Prompt Engineering**: Dynamic prompt construction with retrieved context
-3. **LLM Inference**: Call to Claude/GPT-4 with streaming response
-4. **Validation**: Response quality checks and hallucination detection
-5. **Action Execution**: Trigger side effects (account updates, email sends)
-6. **Feedback Loop**: Log interaction for continuous improvement
-
-**Safety Mechanisms:**
-- Content filtering for inappropriate responses
-- Factual consistency checking against knowledge base
-- Rate limiting per customer (prevents abuse)
-- Human-in-the-loop for high-stakes decisions (refunds, account closures)
-
-### Knowledge Base Management
-- **Initial Corpus**: 10,000+ historical support tickets with resolutions
-- **Documentation**: Product manuals, FAQs, troubleshooting guides
-- **Update Frequency**: Nightly embeddings generation for new content
-- **Chunking Strategy**: Semantic chunking with 512-token overlap
-- **Retrieval**: Hybrid search (semantic + keyword) with re-ranking
-
-## Deployment Architecture
-
-### Kubernetes Resources
-```yaml
-# Simplified deployment configuration
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: ai-support-agent
-spec:
-  replicas: 3
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
-  template:
-    spec:
-      containers:
-      - name: agent-core
-        image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/ai-support-agent:v2.4.1
-        resources:
-          requests:
-            memory: "2Gi"
-            cpu: "1000m"
-          limits:
-            memory: "4Gi"
-            cpu: "2000m"
-        env:
-        - name: ANTHROPIC_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: api-credentials
-              key: anthropic-key
-```
-
-### Auto-Scaling Configuration
-- **Horizontal Pod Autoscaler**: 3-10 pods based on CPU (70% target)
-- **Vertical Scaling**: Memory limits tuned for concurrent LLM calls
-- **Queue-based Scaling**: Custom metric for message queue depth
-- **Cost Optimization**: Scheduled scaling for known traffic patterns
-
-### Multi-Region Resilience
-- **Primary Region**: us-east-1 (80% traffic)
-- **Failover Region**: eu-west-1 (passive standby)
-- **Data Replication**: PostgreSQL read replicas, S3 cross-region replication
-- **DNS Failover**: Route53 health checks with automatic failover
-
-## Monitoring & Alerting
-
-### Key Performance Indicators (KPIs)
-```
-┌────────────────────────────────────────────────────────────┐
-│ Real-time Dashboard Metrics                                │
-├────────────────────────────────────────────────────────────┤
-│ • Response Latency (p50, p95, p99)                         │
-│ • AI Resolution Rate (hourly, daily, weekly trends)        │
-│ • Escalation Rate by Category                              │
-│ • Customer Satisfaction Score (CSAT)                       │
-│ • API Error Rate (4xx, 5xx)                                │
-│ • LLM Token Usage & Cost Tracking                          │
-│ • Queue Depth & Processing Rate                            │
-│ • Database Connection Pool Utilization                     │
-└────────────────────────────────────────────────────────────┘
-```
-
-### Alert Thresholds
-| Metric | Warning | Critical | Action |
-|--------|---------|----------|--------|
-| Error Rate | > 2% | > 5% | Auto-rollback deployment |
-| Response Time p95 | > 5s | > 10s | Scale up pods |
-| AI Resolution Rate | < 65% | < 60% | Knowledge base review |
-| Queue Depth | > 100 | > 500 | Emergency scaling |
-| API Costs | > $200/day | > $300/day | Rate limit activation |
-
-### Logging Strategy
-```python
-# Structured logging with correlation IDs
-logger.info(
-    "ticket_processed",
-    extra={
-        "ticket_id": ticket.id,
-        "correlation_id": correlation_id,
-        "customer_id": customer.id,
-        "category": classification.category,
-        "confidence": classification.confidence,
-        "resolution_method": "ai_auto" | "human_escalation",
-        "processing_time_ms": elapsed_time,
-        "llm_tokens_used": token_count,
-        "cost_usd": api_cost
-    }
-)
-```
-
-## Security & Compliance
-
-### Data Protection
-- **Encryption**: TLS 1.3 for data in transit, AES-256 for data at rest
-- **PII Handling**: Automated detection and redaction of sensitive data
-- **Data Retention**: 90-day rolling window for conversation logs
-- **GDPR Compliance**: Customer data export and deletion endpoints
-- **Access Control**: Role-based access control (RBAC) with audit logging
-
-### API Security
-- **Authentication**: OAuth 2.0 with JWT tokens
-- **Rate Limiting**: Token bucket algorithm (100 req/min per customer)
-- **Input Validation**: Strict schema validation with Pydantic
-- **OWASP Top 10**: Regular security scans and penetration testing
-- **Secrets Management**: AWS Secrets Manager with automatic rotation
-
-### Incident Response
-- **Security Monitoring**: AWS GuardDuty and Security Hub
-- **Anomaly Detection**: ML-based detection for unusual access patterns
-- **Disaster Recovery**: 4-hour RTO, 1-hour RPO with automated backups
-- **Runbooks**: Documented procedures for common incident scenarios
-
-## Performance Optimization
-
-### Caching Strategy
-```python
-# Multi-layer caching for optimal performance
-┌─────────────────────────────────────────────────┐
-│ L1: In-Memory Cache (5 min TTL)                 │
-│  • Frequent queries                             │
-│  • Customer context                             │
-├─────────────────────────────────────────────────┤
-│ L2: Redis Cache (1 hour TTL)                    │
-│  • Vector search results                        │
-│  • Classification models                        │
-├─────────────────────────────────────────────────┤
-│ L3: Database Query Cache                        │
-│  • Historical metrics                           │
-│  • Analytics aggregations                       │
-└─────────────────────────────────────────────────┘
-```
-### Query Optimization
-- **Vector Search**: HNSW indexing for sub-100ms retrieval
-- **Database Indexes**: Compound indexes on frequently queried fields
-- **Connection Pooling**: pgBouncer for PostgreSQL connection management
-- **Batch Processing**: Grouped LLM calls for similar queries (10-30% cost reduction)
-
-### Cost Management
-- **LLM Token Optimization**: Prompt compression and caching techniques
-- **Reserved Capacity**: AWS Savings Plans for predictable compute
-- **Spot Instances**: Non-critical workloads on EC2 Spot (60% cost reduction)
-- **Monthly Budget**: Automated alerts at 80%, 90%, 100% spend thresholds
-
-**Cost Breakdown (Monthly):**
-- LLM API Calls: $1,200 (Claude + GPT-4 fallback)
-- AWS Infrastructure: $800 (EKS, RDS, ElastiCache)
-- Vector Database: $300 (Pinecone)
-- Monitoring Tools: $200 (Grafana, Prometheus, PagerDuty)
-- **Total**: ~$2,500/month
-
-**ROI Calculation:**
-- Monthly operational cost: $2,500
-- Support agent cost savings: ~$4,000/month (0.5 FTE equivalent)
-- **Net monthly savings**: $1,500
-- **Annual ROI**: 72% return on infrastructure investment
-
-## Testing & Quality Assurance
-
-### Testing Pyramid
-```
-         ┌──────────────┐
-         │   E2E Tests  │  (10% - Full user journeys)
-         └──────┬───────┘
-        ┌───────▼────────┐
-        │ Integration    │  (30% - API + DB interactions)
-        │     Tests      │
-        └───────┬────────┘
-       ┌────────▼─────────┐
-       │   Unit Tests     │  (60% - Business logic)
-       │  (>85% coverage) │
-       └──────────────────┘
-```
-
-### Continuous Testing
-- **Pre-commit Hooks**: Linting, type checking (mypy), security scans
-- **CI Pipeline**: Automated test suite runs on every PR
-- **Staging Environment**: Production-like environment for integration testing
-- **Canary Deployments**: 5% traffic to new versions before full rollout
-- **Regression Testing**: Automated checks against known good responses
-
-### Quality Metrics
-- **Response Accuracy**: 92% correct resolution (human-validated sample)
-- **Hallucination Rate**: < 2% (detected through fact-checking layer)
-- **Sentiment Preservation**: 88% maintain positive/neutral tone
-- **Policy Compliance**: 100% (automatic policy enforcement)
-
-## Lessons Learned & Future Roadmap
-
-### What Worked Well
- **RAG Architecture**: Dramatically improved response accuracy vs. pure LLM  
- **Hybrid Escalation**: AI + human collaboration maintained service quality  
- **Comprehensive Monitoring**: Early detection prevented 3 major incidents  
- **Iterative Deployment**: Weekly releases allowed rapid improvement  
-
-### Challenges Overcome
- **Context Window Limits**: Implemented intelligent truncation and summarization  
- **Latency Spikes**: Added caching layer reduced p95 latency by 60%  
- **Cost Overruns**: Prompt optimization reduced token usage by 35%  
- **False Escalations**: Improved confidence scoring reduced unnecessary handoffs  
-
-### Future Enhancements
- **Voice Support**: Integrate speech-to-text for phone support automation  
- **Predictive Escalation**: ML model to predict complex issues earlier  
- **Multi-Modal Input**: Handle screenshots and video for technical support  
- **Advanced Personalization**: Fine-tuned models per customer segment  
- **Proactive Support**: Predict and prevent issues before tickets are filed  
-
-## Getting Started (For Developers)
-
-### Prerequisites
-- Python 3.11+
-- Docker & Docker Compose
-- Kubernetes cluster (minikube for local development)
-- API keys: Anthropic Claude, Pinecone, AWS
-
-### Local Development Setup
 ```bash
-# Clone repository
 git clone https://github.com/eliasdphiri/ai-support-agent.git
 cd ai-support-agent
 
-# Create virtual environment
 python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+source venv/bin/activate        # Windows: venv\Scripts\activate
 
-# Install dependencies
-pip install -r requirements.txt
 pip install -r requirements-dev.txt
 
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your API keys
+pytest                          # run the test suite
+python -m uvicorn src.main:app --port 8000
+```
 
-# Initialize local database
+Submit a ticket:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/tickets \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id": "cust_12345", "subject": "Unable to access dashboard", "description": "Getting 403 error when trying to log in", "priority": "high", "channel": "email"}'
+```
+
+Without an LLM key the ticket is accepted and escalated:
+
+```json
+{
+  "ticket_id": "TKT-5F6E8D0956F2",
+  "status": "open",
+  "category": "general_inquiry",
+  "confidence": null,
+  "auto_resolved": false,
+  "escalated": true,
+  "escalation_reason": "llm_unavailable",
+  "response": null,
+  "message": "Ticket received and escalated to a human agent"
+}
+```
+
+To enable automatic replies, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or both.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/tickets` | Create a ticket, classify it, and resolve or escalate it |
+| `GET` | `/api/v1/tickets/{ticket_id}` | Fetch a stored ticket |
+| `GET` | `/health` | Dependency status for liveness and readiness probes |
+| `GET` | `/metrics` | Prometheus metrics |
+| `GET` | `/` | Service name and version |
+| `GET` | `/docs`, `/redoc` | Interactive documentation, served only when `DEBUG=true` |
+
+Ticket payload:
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `customer_id` | string | yes | 1 to 100 characters |
+| `subject` | string | yes | 1 to 500 characters |
+| `description` | string | yes | 1 to 10,000 characters |
+| `priority` | string | no | `low`, `medium` (default) or `high` |
+| `channel` | string | no | 1 to 20 characters, default `api` |
+
+Health response, with nothing configured:
+
+```json
+{
+  "status": "degraded",
+  "version": "2.4.1",
+  "environment": "development",
+  "uptime_seconds": 121,
+  "checks": {
+    "database": "not_configured",
+    "redis": "not_configured",
+    "llm_api": "not_configured"
+  }
+}
+```
+
+`/health` answers `200` whenever the process is serving requests. The `status` field is `healthy` when every dependency is available and `degraded` otherwise, because the service keeps accepting tickets in degraded mode.
+
+The API has no authentication yet. Put it behind a gateway or a private network until that is added.
+
+## Configuration
+
+Settings are read from environment variables or a `.env` file. The full list with defaults is in `src/config.py`, and `.env.example` is a ready-to-copy template. Values left empty or still set to `CHANGE_ME` count as not configured.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none | Enables the Anthropic provider |
+| `OPENAI_API_KEY` | none | Enables the OpenAI provider |
+| `LLM_PRIMARY_PROVIDER` / `LLM_PRIMARY_MODEL` | `anthropic` / `claude-sonnet-5-5` | Provider and model tried first |
+| `LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL` | `openai` / `gpt-4` | Provider and model tried second |
+| `LLM_TIMEOUT_SECONDS` | `30` | Timeout per LLM request |
+| `LLM_MAX_TOKENS` | `4096` | Output limit per LLM request |
+| `AI_CONFIDENCE_THRESHOLD` | `0.75` | Minimum confidence for an automatic reply |
+| `DATABASE_URL` | none | PostgreSQL connection; without it tickets live in process memory and are lost on restart |
+| `REDIS_URL` | none | Redis connection, used for health reporting and queue depth metrics |
+| `METRICS_ENABLED` | `true` | Serves `/metrics` and the metrics port |
+| `PROMETHEUS_PORT` | `9090` | Dedicated metrics port |
+| `HOURLY_TOKEN_BUDGET` | `1000000` | Published as a gauge for the token budget alert |
+| `DEBUG` | `false` | Serves `/docs` and `/redoc`, enables auto reload |
+
+To use PostgreSQL locally:
+
+```bash
 docker-compose up -d postgres redis
 python scripts/init_db.py
-
-# Run tests
-pytest tests/ -v --cov=src --cov-report=html
-
-# Start local development server
-python -m uvicorn src.main:app --reload --port 8000
 ```
 
-### Docker Deployment
-```bash
-# Build image
-docker build -t ai-support-agent:latest .
+## Monitoring
 
-# Run with docker-compose
+| File | Contents |
+|---|---|
+| `monitoring/metrics_exporter.py` | Metric definitions and the decorators that record them |
+| `monitoring/prometheus.yml` | Scrape configuration for the Compose stack |
+| `monitoring/prometheus-alert-rules.yml` | 22 alert rules in five groups: critical, availability, quality, resources, LLM |
+| `monitoring/grafana-operations-dashboard.json` | Operations dashboard: ticket rate, resolution rate, latency, errors |
+| `monitoring/grafana-cost-dashboard.json` | Cost dashboard: LLM spend, token usage, budgets |
+| `monitoring/grafana/provisioning/` | Data source and dashboard provisioning for Grafana |
+| `docs/MONITORING_SETUP.md` | Setup guide |
+
+Metrics the service records today:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `ai_agent_tickets_processed_total` | counter | category, environment, channel |
+| `ai_agent_tickets_resolved_auto_total` | counter | category, confidence_tier |
+| `ai_agent_tickets_escalated_total` | counter | category, escalation_reason |
+| `ai_agent_http_requests_total` | counter | method, endpoint, status |
+| `ai_agent_llm_api_requests_total` | counter | provider, model, status |
+| `ai_agent_llm_api_errors_total` | counter | provider, error_type |
+| `ai_agent_llm_tokens_total` | counter | provider, model, token_type |
+| `ai_agent_llm_api_cost_dollars_total` | counter | provider, model |
+| `ai_agent_response_duration_milliseconds` | histogram | none |
+| `ai_agent_llm_response_duration_seconds` | histogram | provider, model |
+| `ai_agent_queue_depth` | gauge | priority (needs Redis) |
+| `ai_agent_db_connections_active`, `_idle`, `_max` | gauge | none (needs PostgreSQL) |
+| `ai_agent_llm_token_budget_hourly` | gauge | none |
+| `ai_agent_deployment_version` | info | version, commit, deploy time |
+
+The exporter also defines series for infrastructure cost, customer satisfaction, vector search and database query timing. Nothing in this service writes to them yet, so the dashboard panels and alerts built on those series stay empty until a source is connected (a billing export or a feedback endpoint, for example).
+
+LLM cost is an estimate from token counts and the list prices in `LLM_PRICING`. Update that table when provider prices change.
+
+## Deployment
+
+| Target | Files | What is included |
+|---|---|---|
+| Docker | `Dockerfile`, `.dockerignore` | Application image |
+| Docker Compose | `docker-compose.yml`, `nginx/nginx.conf` | API, PostgreSQL, Redis, Prometheus, Grafana, Jaeger, Nginx, plus pgAdmin and Redis Commander for development |
+| Kubernetes | `k8s/` | Namespace, ConfigMap, Secrets template, Deployment, Services, Ingress, HorizontalPodAutoscaler, PodDisruptionBudget, ServiceAccount |
+
+```bash
+# Docker Compose
+cp .env.example .env
 docker-compose up -d
-
-# Check logs
 docker-compose logs -f agent-core
-```
 
-### Kubernetes Deployment
-```bash
-# Apply configurations
+# Kubernetes
 kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/secrets.yaml
 kubectl apply -f k8s/configmap.yaml
 kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 kubectl apply -f k8s/ingress.yaml
-
-# Verify deployment
-kubectl get pods -n ai-support
-kubectl logs -f deployment/ai-support-agent -n ai-support
 ```
 
-## Configuration
+Before deploying:
 
-### Environment Variables
+| Item | Action |
+|---|---|
+| `k8s/secrets.yaml` | Contains placeholders only. Replace them, or better, supply secrets from your secret manager. |
+| `k8s/ingress.yaml` | Hostnames are `example.com` placeholders. Set your own hosts and TLS secret. |
+| `k8s/deployment.yaml` | The image reference is a placeholder registry path. Point it at your registry. |
+| `docker-compose.yml` | Development passwords and the pgAdmin login are defaults for local use. Change them for any shared environment. |
+| Authentication | Not implemented in the API. Terminate it at the gateway or ingress. |
+
+The tests check these files statically: every YAML and JSON file parses, the environment variables in the Deployment, ConfigMap and Compose file match the settings the application reads, probes and ports match the application, and Ingress backends point at Services that exist. They do not build the image or apply the manifests.
+
+## Tests
+
 ```bash
-# LLM Configuration
-ANTHROPIC_API_KEY=sk-ant-xxxxx
-OPENAI_API_KEY=sk-xxxxx  # Fallback
-LLM_TEMPERATURE=0.3
-MAX_TOKENS=2000
-
-# Vector Database
-PINECONE_API_KEY=xxxxx
-PINECONE_ENVIRONMENT=us-west1-gcp
-PINECONE_INDEX_NAME=support-knowledge
-
-# Application
-APP_ENV=production
-LOG_LEVEL=INFO
-WORKERS=4
-MAX_CONCURRENT_REQUESTS=100
-
-# Database
-DATABASE_URL=postgresql://user:pass@localhost:5432/support_db
-REDIS_URL=redis://localhost:6379/0
-
-# Monitoring
-PROMETHEUS_PORT=9090
-GRAFANA_URL=http://localhost:3000
-PAGERDUTY_API_KEY=xxxxx
+pytest                                   # whole suite
+pytest --cov=src --cov=monitoring        # with coverage
 ```
 
-## API Documentation
+| File | Covers |
+|---|---|
+| `tests/test_tickets.py` | Ticket creation and retrieval, every resolution and escalation path, provider fallback, validation errors |
+| `tests/test_health.py` | Health states for each dependency |
+| `tests/test_database.py` | In-memory and SQL ticket stores, storage failures. Two tests use a live PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set |
+| `tests/test_metrics.py` | Counters, histograms, cost calculation, HTTP request labelling |
+| `tests/test_config.py` | Settings parsing, placeholder detection, CORS origins |
+| `tests/test_deployment_files.py` | Static checks of Docker, Compose, Kubernetes, Nginx and `.env.example` |
 
-Interactive API documentation available at:
-- **Swagger UI**: `http://localhost:8000/docs` (local) or `https://api-ai-support.krootenterprises.com/docs` (production)
-- **ReDoc**: `http://localhost:8000/redoc` (local) or `https://api-ai-support.krootenterprises.com/redoc` (production)
+LLM providers are replaced with stubs in the tests, so the suite runs offline.
 
-### Core Endpoints
+## Project layout
 
-#### Submit Ticket
-```http
-POST /api/v1/tickets
-Content-Type: application/json
-
-{
-  "customer_id": "cust_12345",
-  "subject": "Unable to access dashboard",
-  "description": "Getting 403 error when trying to log in",
-  "priority": "high",
-  "channel": "email"
-}
+```
+ai-support-agent/
+├── src/
+│   ├── main.py              FastAPI app, routes, middleware, lifespan
+│   ├── config.py            Settings (environment variables)
+│   ├── schemas.py           Request models
+│   ├── database.py          Ticket stores (PostgreSQL, in-memory)
+│   ├── cache.py             Redis client and health probe
+│   ├── core/agent.py        Prompt, reply parsing, resolve-or-escalate decision
+│   └── services/llm.py      Provider clients and fallback chain
+├── monitoring/              Metrics exporter, Prometheus and Grafana files
+├── scripts/init_db.py       PostgreSQL schema
+├── k8s/                     Kubernetes manifests
+├── nginx/                   Reverse proxy configuration
+├── tests/                   Test suite
+├── docs/                    Monitoring setup and repository structure notes
+├── Dockerfile
+└── docker-compose.yml
 ```
 
-#### Get Ticket Status
-```http
-GET /api/v1/tickets/{ticket_id}
-Authorization: Bearer {token}
-```
+## Roadmap
 
-#### Health Check
-```http
-GET /health
-Response: 200 OK
-{
-  "status": "healthy",
-  "version": "2.4.1",
-  "uptime_seconds": 3456789
-}
-```
+These are not in the code yet. The database schema and configuration already reserve room for several of them.
 
-## Contributing
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
-
-### Development Workflow
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Make your changes with tests
-4. Run test suite (`pytest tests/`)
-5. Commit with conventional commits format
-6. Push to your fork and submit a Pull Request
+| Item | Purpose |
+|---|---|
+| Knowledge-base retrieval | Ground replies in product documentation and past resolutions instead of the model's general knowledge |
+| Conversation memory | Carry context across the turns of one ticket |
+| Authentication and rate limiting | API keys or JWT on the ticket endpoints, per-customer limits |
+| Feedback endpoint | Capture customer satisfaction so the quality dashboards have a real source |
+| PII redaction | Strip sensitive data before text is sent to a provider or written to logs |
+| Asynchronous processing | Queue tickets and process them in workers so the request path does not wait on the LLM |
+| Additional intake channels | Email and chat adapters in front of the same ticket API |
+| CI pipeline | Run the tests and build the image on every push |
 
 ## License
 
-This project is licensed under the MIT License - see [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
 
-## Acknowledgments
+## Author
 
-- LangChain team for the excellent orchestration framework
-- Anthropic for Claude API access and support
-- Open-source community for various libraries and tools
+Elias Dan Phiri
 
-## Contact & Support
-
-- **Project Maintainer**: Dan Elias Phiri
-- **GitHub**: https://github.com/eliasdphiri
-- **LinkedIn**: https://www.linkedin.com/in/elias-dan-phiri
-- **Issues**: https://github.com/eliasdphiri/ai-support-agent/issues
-
----
-
-**Project Status**: Production | **Last Updated**: December 2025 | **Version**: 2.4.1
+- GitHub: https://github.com/eliasdphiri
+- LinkedIn: https://www.linkedin.com/in/eliasdanphiri
+- Website: https://eliasdanphiri-site.web.app
+- Issues: https://github.com/eliasdphiri/ai-support-agent/issues

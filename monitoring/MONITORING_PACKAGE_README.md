@@ -93,7 +93,7 @@ This monitoring package includes everything needed to deploy comprehensive obser
 
 ---
 
-### 4. **Monitoring Setup Guide** (`MONITORING_SETUP.md`)
+### 4. **Monitoring Setup Guide** (`docs/MONITORING_SETUP.md`)
 **Purpose:** Complete deployment and configuration instructions  
 **Use for:** Step-by-step setup of the monitoring stack
 
@@ -131,9 +131,9 @@ This monitoring package includes everything needed to deploy comprehensive obser
 - Example usage patterns
 
 **Metrics Implemented:**
-- 15+ Counter metrics (tickets, errors, costs)
+- 14 Counter metrics (tickets, errors, costs)
 - 4 Histogram metrics (latency tracking)
-- 10+ Gauge metrics (current state)
+- 10 Gauge metrics (current state)
 - Deployment info tracking
 
 **Usage Examples:**
@@ -159,8 +159,9 @@ async def call_llm(prompt):
 helm install prometheus prometheus-community/kube-prometheus-stack \
   --namespace monitoring --create-namespace
 
-# Deploy alert rules
-kubectl apply -f prometheus-alert-rules.yml
+# Deploy alert rules: wrap monitoring/prometheus-alert-rules.yml in a
+# PrometheusRule resource as described in docs/MONITORING_SETUP.md, then
+kubectl apply -f prometheus-rule.yaml
 ```
 
 ### 2. Import Dashboards
@@ -169,14 +170,14 @@ kubectl apply -f prometheus-alert-rules.yml
 kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80
 
 # Import dashboards via UI at http://localhost:3000
-# Upload grafana-operations-dashboard.json
-# Upload grafana-cost-dashboard.json
+# Upload monitoring/grafana-operations-dashboard.json
+# Upload monitoring/grafana-cost-dashboard.json
 ```
 
 ### 3. Instrument Your Application
 ```python
-# Add metrics_exporter.py to your project
-from metrics_exporter import track_ticket_processing, metrics
+# The application imports the exporter as a package module
+from monitoring.metrics_exporter import track_ticket_processing
 
 @track_ticket_processing
 async def your_ticket_handler(ticket):
@@ -239,23 +240,23 @@ This monitoring package showcases enterprise-level capabilities:
 
 ##  File Organization for GitHub
 
-Recommended repository structure:
+Repository structure:
 
 ```
-ai-customer-support-agent/
+ai-support-agent/
  README.md                              # Main project README
  docs/
     MONITORING_SETUP.md               # Setup guide
  monitoring/
-    dashboards/
-       grafana-operations-dashboard.json
-       grafana-cost-dashboard.json
-    alerts/
-       prometheus-alert-rules.yml
-    exporters/
-        metrics_exporter.py
+    MONITORING_PACKAGE_README.md      # This file
+    grafana-operations-dashboard.json
+    grafana-cost-dashboard.json
+    prometheus-alert-rules.yml
+    prometheus.yml                    # Prometheus config for docker-compose
+    grafana/provisioning/             # Grafana provisioning for docker-compose
+    metrics_exporter.py
  src/
-    # Your application code
+    # Application code
  k8s/
      # Kubernetes manifests
 ```
