@@ -42,3 +42,21 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://ai_agent:local_dev_password@localhost:5432/ai_support_db
         run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t ai-support-agent:ci .
+      - name: Start the container and wait for the health endpoint
+        run: |
+          docker run -d --name agent -p 8000:8000 ai-support-agent:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs agent
+          exit 1
