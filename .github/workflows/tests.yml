@@ -51,7 +51,10 @@ jobs:
         run: docker build -t ai-support-agent:ci .
       - name: Start the container and wait for the health endpoint
         run: |
-          docker run -d --name agent -p 8000:8000 ai-support-agent:ci
+          API_KEY="$(openssl rand -hex 24)"
+          echo "::add-mask::$API_KEY"
+          echo "API_KEY=$API_KEY" >> "$GITHUB_ENV"
+          docker run -d --name agent -p 8000:8000 -e API_KEYS="$API_KEY" ai-support-agent:ci
           for attempt in $(seq 1 30); do
             if curl -fsS http://localhost:8000/health; then
               exit 0
@@ -60,3 +63,36 @@ jobs:
           done
           docker logs agent
           exit 1
+      - name: Check that the ticket endpoint requires the API key
+        run: |
+          ticket='{"customer_id": "cust_12345", "subject": "Unable to access dashboard", "description": "Getting 403 error when trying to log in"}'
+          status() {
+            curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8000/api/v1/tickets \
+              -H "Content-Type: application/json" "$@" -d "$ticket"
+          }
+          without_key="$(status)"
+          wrong_key="$(status -H "X-API-Key: not-the-key")"
+          right_key="$(status -H "X-API-Key: $API_KEY")"
+          echo "without key: $without_key, wrong key: $wrong_key, right key: $right_key"
+          if [ "$without_key" != "401" ] || [ "$wrong_key" != "401" ] || [ "$right_key" != "200" ]; then
+            docker logs agent
+            exit 1
+          fi
+      - name: Check that a container without keys refuses tickets
+        run: |
+          docker rm -f agent
+          docker run -d --name agent -p 8000:8000 ai-support-agent:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:8000/health; then
+              break
+            fi
+            sleep 2
+          done
+          status="$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8000/api/v1/tickets \
+            -H "Content-Type: application/json" \
+            -d '{"customer_id": "cust_12345", "subject": "Unable to access dashboard", "description": "Getting 403 error when trying to log in"}')"
+          echo "without configured keys: $status"
+          if [ "$status" != "503" ]; then
+            docker logs agent
+            exit 1
+          fi
