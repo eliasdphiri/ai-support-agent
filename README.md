@@ -16,11 +16,12 @@ This is a reference implementation. The table separates what runs and is tested 
 | LLM classification and reply drafting | Implemented, tested with stubbed providers | `src/core/agent.py`, `src/services/llm.py` |
 | Confidence-based escalation | Implemented, tested | Threshold set by `AI_CONFIDENCE_THRESHOLD` |
 | Provider fallback (primary, then secondary) | Implemented, tested with stubbed providers | Anthropic first, OpenAI second by default |
-| Ticket storage | Implemented, tested | PostgreSQL when configured, in-memory otherwise. The two tests that need a live PostgreSQL run only when `TEST_DATABASE_URL` is set |
+| Ticket storage | Implemented, tested | PostgreSQL when configured, in-memory otherwise. The two tests that need a live PostgreSQL run when `TEST_DATABASE_URL` is set, as it is in the automated run on every push |
 | Health reporting | Implemented, tested | `GET /health` |
 | Prometheus metrics | Implemented, tested | `GET /metrics` and a dedicated metrics port |
 | Grafana dashboards and alert rules | Provided | Files parse in tests; not all panels have a data source yet (see [Monitoring](#monitoring)) |
-| Docker and Docker Compose | Provided | Checked statically by the tests; build and run them in your own environment |
+| Docker image | Provided, built on every push | The automated run builds the image, starts the container and waits for `/health` |
+| Docker Compose | Provided | Checked statically by the tests; run it in your own environment |
 | Kubernetes manifests | Provided | Checked statically by the tests; not applied to a cluster as part of this repository |
 | Knowledge-base retrieval, conversation memory, authentication, rate limiting | Planned | See [Roadmap](#roadmap) |
 
@@ -263,7 +264,7 @@ pytest --cov=src --cov=monitoring        # with coverage
 |---|---|
 | `tests/test_tickets.py` | Ticket creation and retrieval, every resolution and escalation path, provider fallback, validation errors |
 | `tests/test_health.py` | Health states for each dependency |
-| `tests/test_database.py` | In-memory and SQL ticket stores, storage failures. Two tests use a live PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set |
+| `tests/test_database.py` | In-memory and SQL ticket stores, storage failures. Two tests use a live PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set, which the automated run does |
 | `tests/test_metrics.py` | Counters, histograms, cost calculation, HTTP request labelling |
 | `tests/test_config.py` | Settings parsing, placeholder detection, CORS origins |
 | `tests/test_deployment_files.py` | Static checks of Docker, Compose, Kubernetes, Nginx and `.env.example` |
@@ -305,7 +306,6 @@ These are not in the code yet. The database schema and configuration already res
 | PII redaction | Strip sensitive data before text is sent to a provider or written to logs |
 | Asynchronous processing | Queue tickets and process them in workers so the request path does not wait on the LLM |
 | Additional intake channels | Email and chat adapters in front of the same ticket API |
-| CI pipeline | Run the tests and build the image on every push |
 
 ## License
 
