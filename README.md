@@ -1,5 +1,7 @@
 # AI Customer Support Agent
 
+[![tests](https://github.com/eliasdphiri/ai-support-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/eliasdphiri/ai-support-agent/actions/workflows/tests.yml)
+
 A FastAPI service that reads a support ticket, classifies it with an LLM, drafts a reply, and then makes one decision: send the reply automatically, or hand the ticket to a human. It ships with Prometheus metrics, Grafana dashboards, alert rules, and Docker and Kubernetes deployment files.
 
 The service is built to keep working when its dependencies are missing. With no API keys, no database and no Redis it still starts, accepts tickets, and escalates every one of them to a human agent instead of failing.
