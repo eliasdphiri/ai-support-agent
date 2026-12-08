@@ -10,6 +10,9 @@ them the service still starts: tickets are escalated instead of answered by
 the LLM and are kept in process memory instead of the database. The /health
 endpoint reports the state of each dependency.
 
+The ticket endpoints require an API key and are rate limited (src/security.py).
+The root, /health and /metrics endpoints stay open for probes and scrapers.
+
 Author: Elias Dan Phiri - Senior Cloud & AI Automation Consultant
 GitHub: https://github.com/eliasdphiri
 Version: 2.4.1
@@ -24,7 +27,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -53,6 +56,7 @@ from src.database import (
     create_ticket_store,
 )
 from src.schemas import TicketCreate
+from src.security import SlidingWindowRateLimiter, enforce_rate_limit, require_api_key
 from src.services import llm
 
 # Setup logging
@@ -67,6 +71,9 @@ CONFIGURED = "configured"
 
 # Probe and scrape endpoints are left out of the HTTP request counter
 UNTRACKED_PATHS = {"/health", "/metrics"}
+
+# Applied to every ticket route: API key authentication, then rate limiting
+TICKET_ROUTE_GUARDS = [Depends(require_api_key), Depends(enforce_rate_limit)]
 
 
 # ============================================================================
@@ -132,6 +139,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         logger.info(f"LLM providers: {', '.join(providers)}")
     else:
         logger.warning("No LLM API key configured: tickets will be escalated to human agents")
+
+    # Report access control for the ticket endpoints (keys are never logged)
+    if settings.auth_configured:
+        logger.info(f"API key authentication: {len(settings.accepted_api_keys)} key(s) configured")
+    elif settings.open_access_allowed:
+        logger.warning("No API key configured: ticket endpoints are open to any client")
+    else:
+        logger.warning("No API key configured: ticket endpoints answer 503 until API_KEYS is set")
+
+    # Rate limiter for the ticket endpoints (kept in process memory)
+    app.state.rate_limiter = SlidingWindowRateLimiter(
+        limit=settings.RATE_LIMIT_REQUESTS,
+        window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+    )
+    if app.state.rate_limiter.enabled:
+        logger.info(
+            f"Rate limit: {settings.RATE_LIMIT_REQUESTS} requests per "
+            f"{settings.RATE_LIMIT_WINDOW_SECONDS} seconds per client"
+        )
+    else:
+        logger.info("Rate limit: disabled")
 
     # Metrics
     metrics_server = None
@@ -270,6 +298,9 @@ async def health_check(request: Request):
     Always answers 200 while the process is serving requests. The status is
     "healthy" when every dependency is available and "degraded" when one is
     missing or down; the service keeps working in degraded mode.
+
+    "authentication" tells whether API keys are set for the ticket endpoints.
+    It is reported next to the dependency checks and does not affect the status.
     """
     # Check database connection
     db_status = await request.app.state.ticket_store.health()
@@ -298,6 +329,7 @@ async def health_check(request: Request):
         "version": settings.APP_VERSION,
         "environment": settings.APP_ENV,
         "uptime_seconds": int(time.monotonic() - request.app.state.started_at),
+        "authentication": CONFIGURED if settings.auth_configured else NOT_CONFIGURED,
         "checks": checks,
     }
 
@@ -320,7 +352,7 @@ async def metrics():
 # Ticket API Endpoints
 # ============================================================================
 
-@app.post("/api/v1/tickets")
+@app.post("/api/v1/tickets", dependencies=TICKET_ROUTE_GUARDS)
 async def create_ticket(payload: TicketCreate, request: Request):
     """
     Create a new support ticket.
@@ -373,7 +405,7 @@ async def create_ticket(payload: TicketCreate, request: Request):
     }
 
 
-@app.get("/api/v1/tickets/{ticket_id}")
+@app.get("/api/v1/tickets/{ticket_id}", dependencies=TICKET_ROUTE_GUARDS)
 async def get_ticket(ticket_id: str, request: Request):
     """
     Retrieve ticket details by ID.

@@ -66,6 +66,12 @@ http_requests_total = Counter(
     ['method', 'endpoint', 'status']
 )
 
+http_requests_rejected_total = Counter(
+    'ai_agent_http_requests_rejected_total',
+    'HTTP requests rejected by API key authentication or rate limiting',
+    ['reason']  # reason: missing_api_key, invalid_api_key, rate_limited
+)
+
 # LLM API Metrics
 llm_api_requests_total = Counter(
     'ai_agent_llm_api_requests_total',
@@ -432,6 +438,15 @@ def record_http_request(method: str, endpoint: str, status: int):
         endpoint=endpoint,
         status=str(status)
     ).inc()
+
+
+def record_rejected_request(reason: str):
+    """
+    Count one request turned away before it reached its handler.
+    reason is missing_api_key or invalid_api_key (answered with 401), or
+    rate_limited (answered with 429).
+    """
+    http_requests_rejected_total.labels(reason=reason).inc()
 
 
 # USD per token, keyed by provider and model family. A model ID matches a

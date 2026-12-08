@@ -13,6 +13,7 @@ CREDENTIAL_VARIABLES = [
     "REDIS_URL",
     "SECRET_KEY",
     "JWT_SECRET_KEY",
+    "API_KEYS",
 ]
 
 
@@ -36,6 +37,7 @@ def test_settings_load_without_any_credentials(monkeypatch):
     assert not settings.database_configured
     assert not settings.redis_configured
     assert not settings.pinecone_configured
+    assert not settings.auth_configured
 
 
 def test_defaults_match_documented_values(monkeypatch):
@@ -136,3 +138,67 @@ def test_unknown_environment_file_keys_are_ignored(tmp_path, monkeypatch):
     settings = Settings(_env_file=env_file)
 
     assert settings.APP_NAME == "Custom Name"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("test-key-alpha", ["test-key-alpha"]),
+    ("test-key-alpha, test-key-beta", ["test-key-alpha", "test-key-beta"]),
+    ("test-key-alpha,,test-key-beta,", ["test-key-alpha", "test-key-beta"]),
+    ('["test-key-alpha", "test-key-beta"]', ["test-key-alpha", "test-key-beta"]),
+    ("", []),
+    ("  ", []),
+])
+def test_api_keys_parsing(monkeypatch, raw, expected):
+    settings = load_settings(monkeypatch, API_KEYS=raw)
+
+    assert settings.API_KEYS == expected
+    assert settings.accepted_api_keys == expected
+    assert settings.auth_configured == bool(expected)
+
+
+def test_placeholder_api_keys_are_not_accepted(monkeypatch):
+    settings = load_settings(monkeypatch, API_KEYS="CHANGE_ME, test-key-alpha, xxxxx")
+
+    assert settings.accepted_api_keys == ["test-key-alpha"]
+    assert settings.auth_configured
+
+    assert not load_settings(monkeypatch, API_KEYS="CHANGE_ME").auth_configured
+
+
+def test_env_example_api_key_is_a_placeholder(monkeypatch, repo_root):
+    monkeypatch.delenv("API_KEYS", raising=False)
+
+    settings = Settings(_env_file=repo_root / ".env.example")
+
+    assert settings.API_KEYS == ["CHANGE_ME"]
+    assert not settings.auth_configured
+
+
+@pytest.mark.parametrize("app_env, expected", [
+    ("development", True),
+    ("test", True),
+    ("Development", True),
+    ("production", False),
+    ("staging", False),
+    ("", False),
+])
+def test_open_access_is_limited_to_development_and_test(monkeypatch, app_env, expected):
+    settings = load_settings(monkeypatch, APP_ENV=app_env)
+
+    assert settings.open_access_allowed is expected
+
+
+def test_rate_limit_defaults_and_validation(monkeypatch):
+    for name in ["RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS"]:
+        monkeypatch.delenv(name, raising=False)
+    settings = load_settings(monkeypatch)
+
+    assert settings.RATE_LIMIT_REQUESTS == 60
+    assert settings.RATE_LIMIT_WINDOW_SECONDS == 60
+    # 0 is a valid value for the request count: it disables the limiter
+    assert load_settings(monkeypatch, RATE_LIMIT_REQUESTS="0").RATE_LIMIT_REQUESTS == 0
+
+    with pytest.raises(ValidationError):
+        load_settings(monkeypatch, RATE_LIMIT_REQUESTS="-1")
+    with pytest.raises(ValidationError):
+        load_settings(monkeypatch, RATE_LIMIT_WINDOW_SECONDS="0")

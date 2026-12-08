@@ -25,6 +25,7 @@ ai-support-agent/
     main.py                                  # FastAPI application entry point
     config.py                                # Configuration management
     schemas.py                               # Pydantic request models
+    security.py                              # API key authentication and rate limiter
     database.py                              # Ticket storage (PostgreSQL or in-memory)
     cache.py                                 # Redis client
    
@@ -47,6 +48,8 @@ ai-support-agent/
     conftest.py                              # Pytest configuration and fixtures
     test_config.py                           # Settings and placeholder handling
     test_health.py                           # Root, health and metrics endpoints
+    test_auth.py                             # API key authentication on the ticket endpoints
+    test_rate_limit.py                       # Rate limiter and 429 responses
     test_tickets.py                          # Ticket API with mocked LLM providers
     test_database.py                         # Ticket storage
     test_metrics.py                          # Metrics exporter, dashboards and alert rules
@@ -93,6 +96,7 @@ ai-support-agent/
 ### Source Code (`src/`)
 - **main.py**: FastAPI application entry point (`/`, `/health`, `/metrics`, `/api/v1/tickets`)
 - **config.py**: Settings loaded from environment variables
+- **security.py**: API key authentication and rate limiting for the ticket endpoints
 - **core/**: Core business logic (ticket classification, reply, escalation decision)
 - **services/**: External service integrations (LLM providers)
 - **database.py**: Ticket storage in PostgreSQL, with an in-memory fallback

@@ -60,6 +60,9 @@ services:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - PINECONE_API_KEY=${PINECONE_API_KEY:-}
+      # API keys for the ticket endpoints. Optional here: with
+      # APP_ENV=development the endpoints stay open when no key is set
+      - API_KEYS=${API_KEYS:-}
     ports:
       - "8000:8000"
       - "9090:9090"  # Prometheus metrics

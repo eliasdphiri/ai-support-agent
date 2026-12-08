@@ -52,6 +52,10 @@ data:
   # Security Configuration
   JWT_ALGORITHM: "HS256"
   JWT_EXPIRATION_HOURS: "24"
+  # Rate limit on the ticket endpoints, counted per pod: the effective limit
+  # for a client is this value times the number of replicas.
+  RATE_LIMIT_REQUESTS: "60"
+  RATE_LIMIT_WINDOW_SECONDS: "60"
 
   # AI Configuration
   AI_CONFIDENCE_THRESHOLD: "0.75"

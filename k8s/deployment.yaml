@@ -122,6 +122,11 @@ spec:
                 secretKeyRef:
                   name: ai-agent-secrets
                   key: jwt-secret-key
+            - name: API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: ai-agent-secrets
+                  key: api-keys
             
             # Pod metadata
             - name: POD_NAME

@@ -4,7 +4,7 @@
 
 A FastAPI service that reads a support ticket, classifies it with an LLM, drafts a reply, and then makes one decision: send the reply automatically, or hand the ticket to a human. It ships with Prometheus metrics, Grafana dashboards, alert rules, and Docker and Kubernetes deployment files.
 
-The service is built to keep working when its dependencies are missing. With no API keys, no database and no Redis it still starts, accepts tickets, and escalates every one of them to a human agent instead of failing.
+The service is built to keep working when its dependencies are missing. With no LLM keys, no database and no Redis it still starts, accepts tickets, and escalates every one of them to a human agent instead of failing.
 
 ## Status
 
@@ -17,15 +17,17 @@ This is a reference implementation. The table separates what runs and is tested 
 | Confidence-based escalation | Implemented, tested | Threshold set by `AI_CONFIDENCE_THRESHOLD` |
 | Provider fallback (primary, then secondary) | Implemented, tested with stubbed providers | Anthropic first, OpenAI second by default |
 | Ticket storage | Implemented, tested | PostgreSQL when configured, in-memory otherwise. The two tests that need a live PostgreSQL run when `TEST_DATABASE_URL` is set, as it is in the automated run on every push |
+| API key authentication | Implemented, tested | `X-API-Key` header on the ticket endpoints, keys from `API_KEYS` (see [Authentication](#authentication)) |
+| Rate limiting | Implemented, tested | Sliding window per API key, kept in process memory (see [Rate limiting](#rate-limiting)) |
 | Health reporting | Implemented, tested | `GET /health` |
 | Prometheus metrics | Implemented, tested | `GET /metrics` and a dedicated metrics port |
 | Grafana dashboards and alert rules | Provided | Files parse in tests; not all panels have a data source yet (see [Monitoring](#monitoring)) |
-| Docker image | Provided, built on every push | The automated run builds the image, starts the container and waits for `/health` |
+| Docker image | Provided, built on every push | The automated run builds the image, starts the container, waits for `/health`, and checks that tickets are refused without the API key and accepted with it |
 | Docker Compose | Provided | Checked statically by the tests; run it in your own environment |
 | Kubernetes manifests | Provided | Checked statically by the tests; not applied to a cluster as part of this repository |
-| Knowledge-base retrieval, conversation memory, authentication, rate limiting | Planned | See [Roadmap](#roadmap) |
+| Knowledge-base retrieval, conversation memory, shared rate limit store | Planned | See [Roadmap](#roadmap) |
 
-No live LLM calls are made by the test suite, so no API key is needed to run it.
+No live LLM calls are made by the test suite, so no LLM key is needed to run it.
 
 ## How it works
 
@@ -66,6 +68,7 @@ Tickets are classified into `technical_support`, `billing_inquiry`, `feature_req
 |---|---|
 | Escalate on any doubt | A wrong automatic answer costs more than a ticket that waits for a person. Missing keys, provider errors, malformed replies and low confidence all end in escalation, never in a 500. |
 | Every dependency is optional | The service starts without LLM keys, PostgreSQL or Redis and reports what is missing on `/health`. This keeps local development and demos to one command. |
+| Closed by default outside development | With no `API_KEYS`, the ticket endpoints are open only when `APP_ENV` is `development` or `test`. Any other environment answers `503`, so a deployment with a missing secret is never open by accident. |
 | Ticket text is treated as data | The ticket is wrapped in `<ticket>` tags and the system prompt tells the model not to follow instructions found inside it. |
 | Structured replies | The model is asked for a JSON object with `category`, `confidence` and `response`. The reply is validated, confidence is clamped to the range 0 to 1, and unknown categories fall back to `general_inquiry`. |
 | Bounded request latency | One retry per provider and a per-request timeout (`LLM_TIMEOUT_SECONDS`) keep the worst case predictable. |
@@ -113,18 +116,18 @@ Without an LLM key the ticket is accepted and escalated:
 }
 ```
 
-To enable automatic replies, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or both.
+To enable automatic replies, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or both. To require an API key on the ticket endpoints, set `API_KEYS` (see [Authentication](#authentication)).
 
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/v1/tickets` | Create a ticket, classify it, and resolve or escalate it |
-| `GET` | `/api/v1/tickets/{ticket_id}` | Fetch a stored ticket |
+| `POST` | `/api/v1/tickets` | Create a ticket, classify it, and resolve or escalate it. Needs an API key, rate limited |
+| `GET` | `/api/v1/tickets/{ticket_id}` | Fetch a stored ticket. Needs an API key, rate limited |
 | `GET` | `/health` | Dependency status for liveness and readiness probes |
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/` | Service name and version |
-| `GET` | `/docs`, `/redoc` | Interactive documentation, served only when `DEBUG=true` |
+| `GET` | `/docs`, `/redoc` | Interactive documentation with an Authorize button for the API key, served only when `DEBUG=true` |
 
 Ticket payload:
 
@@ -144,6 +147,7 @@ Health response, with nothing configured:
   "version": "2.4.1",
   "environment": "development",
   "uptime_seconds": 121,
+  "authentication": "not_configured",
   "checks": {
     "database": "not_configured",
     "redis": "not_configured",
@@ -152,9 +156,35 @@ Health response, with nothing configured:
 }
 ```
 
-`/health` answers `200` whenever the process is serving requests. The `status` field is `healthy` when every dependency is available and `degraded` otherwise, because the service keeps accepting tickets in degraded mode.
+`/health` answers `200` whenever the process is serving requests. The `status` field is `healthy` when every dependency is available and `degraded` otherwise, because the service keeps accepting tickets in degraded mode. The `authentication` field is `configured` once at least one API key is set; it does not change `status`.
 
-The API has no authentication yet. Put it behind a gateway or a private network until that is added.
+### Authentication
+
+The ticket endpoints require an API key in the `X-API-Key` header. `/health`, `/metrics` and `/` need no key, so probes and Prometheus keep working.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/tickets \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"customer_id": "cust_12345", "subject": "Unable to access dashboard", "description": "Getting 403 error when trying to log in"}'
+```
+
+Accepted keys are listed in `API_KEYS`, separated by commas. Give each client its own key, and rotate a key by adding the new one before removing the old one. A key can be generated with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+
+| Situation | Ticket endpoints answer |
+|---|---|
+| Key matches one of `API_KEYS` | The normal response |
+| Key missing or wrong | `401` with `{"detail": "Invalid or missing API key"}` and a `WWW-Authenticate: APIKey` header |
+| No keys configured, `APP_ENV` is `development` or `test` | The normal response, no key needed. A warning is logged at startup |
+| No keys configured, any other `APP_ENV` | `503` with a message that API keys are not configured |
+
+Keys are compared in constant time and are never written to logs or error responses. They travel in a header, so serve the API over TLS. The Docker image sets `APP_ENV=production`: a container started without `API_KEYS` answers `/health` but refuses ticket requests.
+
+### Rate limiting
+
+Each API key may send `RATE_LIMIT_REQUESTS` requests to the ticket endpoints in any `RATE_LIMIT_WINDOW_SECONDS` (60 requests per 60 seconds by default). While the endpoints are open without keys, requests are counted per client address instead. A request over the limit gets `429` with `{"detail": "Rate limit exceeded"}` and a `Retry-After` header holding the seconds to wait. Requests rejected with `401` do not count, and `RATE_LIMIT_REQUESTS=0` turns the limiter off.
+
+The limiter is kept in process memory, one per worker or replica. With three replicas a client can send up to three times the configured limit, and the counts start again when a process restarts. One limit across all replicas needs a shared store such as Redis, which is on the [Roadmap](#roadmap). Behind a reverse proxy the client address is the proxy's unless uvicorn is told to trust it (`FORWARDED_ALLOW_IPS`), so set API keys there to give each client its own limit.
 
 ## Configuration
 
@@ -162,6 +192,10 @@ Settings are read from environment variables or a `.env` file. The full list wit
 
 | Variable | Default | Effect |
 |---|---|---|
+| `APP_ENV` | `development` | Environment name on `/health` and in metrics. Outside `development` and `test` the ticket endpoints refuse requests until `API_KEYS` is set |
+| `API_KEYS` | none | Comma-separated keys accepted in the `X-API-Key` header on the ticket endpoints |
+| `RATE_LIMIT_REQUESTS` | `60` | Requests per client and window on the ticket endpoints; `0` disables the limiter |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate limit window |
 | `ANTHROPIC_API_KEY` | none | Enables the Anthropic provider |
 | `OPENAI_API_KEY` | none | Enables the OpenAI provider |
 | `LLM_PRIMARY_PROVIDER` / `LLM_PRIMARY_MODEL` | `anthropic` / `claude-sonnet-5-5` | Provider and model tried first |
@@ -203,6 +237,7 @@ Metrics the service records today:
 | `ai_agent_tickets_resolved_auto_total` | counter | category, confidence_tier |
 | `ai_agent_tickets_escalated_total` | counter | category, escalation_reason |
 | `ai_agent_http_requests_total` | counter | method, endpoint, status |
+| `ai_agent_http_requests_rejected_total` | counter | reason (`missing_api_key`, `invalid_api_key`, `rate_limited`) |
 | `ai_agent_llm_api_requests_total` | counter | provider, model, status |
 | `ai_agent_llm_api_errors_total` | counter | provider, error_type |
 | `ai_agent_llm_tokens_total` | counter | provider, model, token_type |
@@ -249,7 +284,8 @@ Before deploying:
 | `k8s/ingress.yaml` | Hostnames are `example.com` placeholders. Set your own hosts and TLS secret. |
 | `k8s/deployment.yaml` | The image reference is a placeholder registry path. Point it at your registry. |
 | `docker-compose.yml` | Development passwords and the pgAdmin login are defaults for local use. Change them for any shared environment. |
-| Authentication | Not implemented in the API. Terminate it at the gateway or ingress. |
+| `API_KEYS` | Required: the image and the ConfigMap set `APP_ENV=production`, so the ticket endpoints answer `503` until real keys are supplied. On Kubernetes, replace the `api-keys` placeholder in `k8s/secrets.yaml`. The Compose stack runs with `APP_ENV=development` and stays open until `API_KEYS` is set in `.env`. |
+| Rate limiting | Counted per pod, so the effective limit is `RATE_LIMIT_REQUESTS` times the number of replicas. The Ingress adds its own limit per client address. |
 
 The tests check these files statically: every YAML and JSON file parses, the environment variables in the Deployment, ConfigMap and Compose file match the settings the application reads, probes and ports match the application, and Ingress backends point at Services that exist. They do not build the image or apply the manifests.
 
@@ -263,10 +299,12 @@ pytest --cov=src --cov=monitoring        # with coverage
 | File | Covers |
 |---|---|
 | `tests/test_tickets.py` | Ticket creation and retrieval, every resolution and escalation path, provider fallback, validation errors |
+| `tests/test_auth.py` | API key authentication: valid, missing and wrong keys, several keys, open mode in development, refusal in production without keys, open probe endpoints, startup warning, OpenAPI scheme |
+| `tests/test_rate_limit.py` | Sliding window limiter on a fake clock, `429` and `Retry-After`, recovery after the window, per-key and per-address isolation, disabled limiter |
 | `tests/test_health.py` | Health states for each dependency |
 | `tests/test_database.py` | In-memory and SQL ticket stores, storage failures. Two tests use a live PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set, which the automated run does |
 | `tests/test_metrics.py` | Counters, histograms, cost calculation, HTTP request labelling |
-| `tests/test_config.py` | Settings parsing, placeholder detection, CORS origins |
+| `tests/test_config.py` | Settings parsing, placeholder detection, CORS origins, API keys and rate limit settings |
 | `tests/test_deployment_files.py` | Static checks of Docker, Compose, Kubernetes, Nginx and `.env.example` |
 
 LLM providers are replaced with stubs in the tests, so the suite runs offline.
@@ -279,6 +317,7 @@ ai-support-agent/
 │   ├── main.py              FastAPI app, routes, middleware, lifespan
 │   ├── config.py            Settings (environment variables)
 │   ├── schemas.py           Request models
+│   ├── security.py          API key authentication and rate limiter
 │   ├── database.py          Ticket stores (PostgreSQL, in-memory)
 │   ├── cache.py             Redis client and health probe
 │   ├── core/agent.py        Prompt, reply parsing, resolve-or-escalate decision
@@ -301,7 +340,8 @@ These are not in the code yet. The database schema and configuration already res
 |---|---|
 | Knowledge-base retrieval | Ground replies in product documentation and past resolutions instead of the model's general knowledge |
 | Conversation memory | Carry context across the turns of one ticket |
-| Authentication and rate limiting | API keys or JWT on the ticket endpoints, per-customer limits |
+| Shared rate limit store | Keep the rate limit counts in Redis so that one limit holds across workers and replicas |
+| Managed credentials | Keys stored hashed with an owner, scopes and an expiry date, or JWT, in place of the static `API_KEYS` list |
 | Feedback endpoint | Capture customer satisfaction so the quality dashboards have a real source |
 | PII redaction | Strip sensitive data before text is sent to a provider or written to logs |
 | Asynchronous processing | Queue tickets and process them in workers so the request path does not wait on the LLM |

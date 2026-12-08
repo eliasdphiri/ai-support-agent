@@ -296,6 +296,7 @@ an `_info` suffix; these are the names to use in queries.
 | `ai_agent_tickets_resolved_auto_total` | `category`, `confidence_tier` | `track_ticket_processing` |
 | `ai_agent_tickets_escalated_total` | `category`, `escalation_reason` | `track_ticket_processing` |
 | `ai_agent_http_requests_total` | `method`, `endpoint`, `status` | request middleware in `src/main.py` |
+| `ai_agent_http_requests_rejected_total` | `reason` | authentication and rate limit checks in `src/security.py` |
 | `ai_agent_llm_api_requests_total` | `provider`, `model`, `status` | `track_llm_call` |
 | `ai_agent_llm_api_errors_total` | `provider`, `error_type` | `track_llm_call` |
 | `ai_agent_llm_tokens_total` | `provider`, `model`, `token_type` | `track_llm_call` |

@@ -22,6 +22,11 @@ _TEST_ENVIRONMENT = {
     "PINECONE_API_KEY": "",
     "DATABASE_URL": "",
     "REDIS_URL": "",
+    # No API key is configured: the ticket endpoints are open in the test
+    # environment. Tests of authentication set their own keys.
+    "API_KEYS": "",
+    "RATE_LIMIT_REQUESTS": "60",
+    "RATE_LIMIT_WINDOW_SECONDS": "60",
     # Port 0 lets the operating system pick a free port for the metrics server
     "METRICS_ENABLED": "true",
     "PROMETHEUS_PORT": "0",

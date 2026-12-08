@@ -9,6 +9,10 @@ Credentials for external services (LLM providers, PostgreSQL, Redis, Pinecone)
 are optional. When a credential is missing, or still holds a placeholder such
 as CHANGE_ME, the matching integration is treated as not configured and the
 service keeps running in a degraded mode (see the *_configured properties).
+
+API keys for the ticket endpoints follow the same convention, with one
+difference: outside the development and test environments, missing keys close
+the ticket endpoints instead of leaving them open (see open_access_allowed).
 """
 
 import json
@@ -20,6 +24,9 @@ from typing_extensions import Annotated
 
 # Markers that identify a value copied from a template without being filled in
 _PLACEHOLDER_MARKERS = ("CHANGE_ME", "YOUR_PASSWORD", "YOUR_API_KEY")
+
+# Environments where the ticket endpoints stay open when no API key is set
+_OPEN_ACCESS_ENVIRONMENTS = ("development", "test")
 
 
 def is_placeholder(value: Optional[str]) -> bool:
@@ -119,6 +126,14 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = Field(default="HS256")
     JWT_EXPIRATION_HOURS: int = Field(default=24)
 
+    # Keys accepted in the X-API-Key header on the ticket endpoints
+    # (comma separated list or JSON array)
+    API_KEYS: Annotated[List[str], NoDecode] = Field(default=[])
+    # Requests each client may send to the ticket endpoints per window.
+    # 0 disables the limit. Counted per process (see src/security.py).
+    RATE_LIMIT_REQUESTS: int = Field(default=60, ge=0)
+    RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=1)
+
     # ========================================================================
     # Monitoring Configuration
     # ========================================================================
@@ -145,15 +160,15 @@ class Settings(BaseSettings):
     # Validators
     # ========================================================================
 
-    @field_validator("CORS_ORIGINS", mode="before")
+    @field_validator("CORS_ORIGINS", "API_KEYS", mode="before")
     @classmethod
-    def parse_cors_origins(cls, v):
-        """Parse CORS origins from a comma separated string, JSON array or list"""
+    def parse_string_list(cls, v):
+        """Parse a list setting from a comma separated string, JSON array or list"""
         if isinstance(v, str):
             text = v.strip()
             if text.startswith("["):
                 return json.loads(text)
-            return [origin.strip() for origin in text.split(",") if origin.strip()]
+            return [item.strip() for item in text.split(",") if item.strip()]
         return v
 
     @field_validator("LOG_LEVEL")
@@ -228,6 +243,25 @@ class Settings(BaseSettings):
     def pinecone_configured(self) -> bool:
         """True when a real Pinecone API key is present"""
         return not is_placeholder(self.PINECONE_API_KEY)
+
+    @property
+    def accepted_api_keys(self) -> List[str]:
+        """API keys clients may use, with empty and placeholder entries left out"""
+        return [key for key in self.API_KEYS if not is_placeholder(key)]
+
+    @property
+    def auth_configured(self) -> bool:
+        """True when at least one real API key is present"""
+        return bool(self.accepted_api_keys)
+
+    @property
+    def open_access_allowed(self) -> bool:
+        """
+        True in the development and test environments, where the ticket
+        endpoints stay open when no API key is set. Any other APP_ENV refuses
+        requests until API_KEYS is configured.
+        """
+        return self.APP_ENV.strip().lower() in _OPEN_ACCESS_ENVIRONMENTS
 
 
 # Global settings instance
