@@ -25,6 +25,8 @@ This is a reference implementation. The table separates what runs and is tested 
 | Docker image | Provided, built on every push | The automated run builds the image, starts the container, waits for `/health`, and checks that tickets are refused without the API key and accepted with it |
 | Docker Compose | Provided | Checked statically by the tests; run it in your own environment |
 | Kubernetes manifests | Provided | Checked statically by the tests; not applied to a cluster as part of this repository |
+| Rock (Rockcraft) | Provided | `rockcraft.yaml`: Ubuntu 24.04 base, Pebble service, unprivileged user. Checked statically by the tests; built by the `charm` workflow (see [Deploy with Juju](#deploy-with-juju)) |
+| Juju charm | Implemented, unit tested | `charm/`: configuration, Juju secrets, Pebble health check, status reporting, Prometheus relation. The `charm` workflow deploys it to MicroK8s |
 | Knowledge-base retrieval, conversation memory, shared rate limit store | Planned | See [Roadmap](#roadmap) |
 
 No live LLM calls are made by the test suite, so no LLM key is needed to run it.
@@ -260,6 +262,7 @@ LLM cost is an estimate from token counts and the list prices in `LLM_PRICING`. 
 | Docker | `Dockerfile`, `.dockerignore` | Application image |
 | Docker Compose | `docker-compose.yml`, `nginx/nginx.conf` | API, PostgreSQL, Redis, Prometheus, Grafana, Jaeger, Nginx, plus pgAdmin and Redis Commander for development |
 | Kubernetes | `k8s/` | Namespace, ConfigMap, Secrets template, Deployment, Services, Ingress, HorizontalPodAutoscaler, PodDisruptionBudget, ServiceAccount |
+| Juju on Kubernetes | `rockcraft.yaml`, `charm/` | Rock and Kubernetes charm (see [Deploy with Juju](#deploy-with-juju)) |
 
 ```bash
 # Docker Compose
@@ -289,11 +292,67 @@ Before deploying:
 
 The tests check these files statically: every YAML and JSON file parses, the environment variables in the Deployment, ConfigMap and Compose file match the settings the application reads, probes and ports match the application, and Ingress backends point at Services that exist. They do not build the image or apply the manifests.
 
+## Deploy with Juju
+
+The service is also packaged for the Canonical stack: a rock built with Rockcraft and a Kubernetes charm written with `ops`, tested on MicroK8s.
+
+| File | Contents |
+|---|---|
+| `rockcraft.yaml` | Rock on an Ubuntu 24.04 base. Pebble runs `python -m src.main` (the Dockerfile command) as the unprivileged `_daemon_` user, with a health check on `/health` |
+| `charm/charmcraft.yaml` | Charm metadata, configuration options, the workload container, the `metrics-endpoint` relation and the pinned `prometheus_scrape` library |
+| `charm/src/charm.py` | The charm: builds the Pebble layer from the configuration, reads the Juju secrets, reports the unit status |
+| `charm/src/workload.py` | Command, user and port of the workload, and the client for `/health` |
+| `charm/tests/unit/` | State transition tests with `ops.testing` |
+| `charm/tests/integration/` | Deployment test with Jubilant against a real Juju model |
+| `charm/concierge.yaml` | Test environment: MicroK8s with its registry, Juju, Rockcraft, Charmcraft |
+
+Commands, from the repository root on Ubuntu:
+
+| Step | Command |
+|---|---|
+| Install MicroK8s, Juju and the build tools | `sudo snap install --classic concierge`, then `sudo concierge prepare -c charm/concierge.yaml` |
+| Build the rock | `rockcraft pack` |
+| Push the rock to the MicroK8s registry | `rockcraft.skopeo --insecure-policy copy --dest-tls-verify=false oci-archive:ai-support-agent_2.4.1_amd64.rock docker://localhost:32000/ai-support-agent:2.4.1` |
+| Fetch the charm library and pack the charm | `cd charm && charmcraft fetch-libs && charmcraft pack` |
+| Create a model | `juju add-model support` |
+| Deploy | `juju deploy ./ai-support-agent-k8s_amd64.charm --resource ai-support-agent-image=localhost:32000/ai-support-agent:2.4.1` |
+| Store the API keys in a Juju secret | `juju add-secret agent-api-keys keys=<key-1>,<key-2>` (prints the secret URI) |
+| Give the charm access to the secret | `juju grant-secret agent-api-keys ai-support-agent-k8s` |
+| Point the charm at the secret | `juju config ai-support-agent-k8s api-keys=<secret URI>` |
+| Add LLM keys (optional) | `juju add-secret agent-llm anthropic-api-key=<key>`, grant it, then `juju config ai-support-agent-k8s llm-credentials=<secret URI>` |
+| Watch the unit | `juju status --watch 2s` |
+| Send metrics to the Canonical Observability Stack | `juju integrate ai-support-agent-k8s:metrics-endpoint prometheus:metrics-endpoint` |
+
+Configuration options:
+
+| Option | Type | Default | Passed to the service as |
+|---|---|---|---|
+| `app-env` | string | `production` | `APP_ENV` |
+| `log-level` | string | `INFO` | `LOG_LEVEL` |
+| `api-keys` | secret | none | `API_KEYS`, from the `keys` field of the secret |
+| `llm-credentials` | secret | none | `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, from the `anthropic-api-key` and `openai-api-key` fields |
+| `rate-limit-requests` | int | `60` | `RATE_LIMIT_REQUESTS` (counted per unit) |
+| `rate-limit-window-seconds` | int | `60` | `RATE_LIMIT_WINDOW_SECONDS` |
+
+Unit status:
+
+| Status | When |
+|---|---|
+| `blocked` | No API key is set and `app-env` is not `development` or `test`; an option has an invalid value; a secret is not granted or lacks the expected field |
+| `maintenance` | Pebble is not reachable yet, the service is not running, or the `/health` check is failing (Pebble restarts the service) |
+| `active` | The service is running and its health check passes. The message says so when no LLM key is set and every ticket is escalated |
+
+Not in the charm yet: relations to PostgreSQL and Redis (each unit keeps tickets in memory), an ingress relation, and forwarding of the alert rules and dashboards to the observability stack.
+
+Verified on a development machine: the charm unit tests and lint, `rockcraft.yaml` and `charmcraft.yaml` against the published Rockcraft and Charmcraft schemas, and the service started from the rock's file layout and command on Python 3.12. Not verified there: `rockcraft pack`, `charmcraft pack` in its build container and the deployment to MicroK8s, which need root and run only in the `charm` workflow.
+
 ## Tests
 
 ```bash
 pytest                                   # whole suite
 pytest --cov=src --cov=monitoring        # with coverage
+cd charm && charmcraft fetch-libs        # once: download the charm library into charm/lib
+tox -e lint,unit                         # charm lint and unit tests (needs tox and tox-uv)
 ```
 
 | File | Covers |
@@ -305,7 +364,11 @@ pytest --cov=src --cov=monitoring        # with coverage
 | `tests/test_database.py` | In-memory and SQL ticket stores, storage failures. Two tests use a live PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set, which the automated run does |
 | `tests/test_metrics.py` | Counters, histograms, cost calculation, HTTP request labelling |
 | `tests/test_config.py` | Settings parsing, placeholder detection, CORS origins, API keys and rate limit settings |
-| `tests/test_deployment_files.py` | Static checks of Docker, Compose, Kubernetes, Nginx and `.env.example` |
+| `tests/test_deployment_files.py` | Static checks of Docker, Compose, Kubernetes, Nginx, `.env.example`, `rockcraft.yaml` and `charm/charmcraft.yaml` |
+| `charm/tests/unit/test_charm.py` | Charm behaviour with `ops.testing`: Pebble layer and health check, configuration, API key and LLM secrets, secret rotation, every unit status, opened port, Prometheus scrape job |
+| `charm/tests/unit/test_rock.py` | The charm, the rock and the application agree: command, user, health check, environment variable names |
+| `charm/tests/unit/test_workload.py` | The `/health` client against a local HTTP server |
+| `charm/tests/integration/test_charm.py` | Deploys the rock and the charm to a Juju model: blocked without keys, active once the secret is granted, `/health`, `/metrics` and the ticket endpoint with and without the key. Runs in the `charm` workflow |
 
 LLM providers are replaced with stubs in the tests, so the suite runs offline.
 
@@ -325,10 +388,12 @@ ai-support-agent/
 ├── monitoring/              Metrics exporter, Prometheus and Grafana files
 ├── scripts/init_db.py       PostgreSQL schema
 ├── k8s/                     Kubernetes manifests
+├── charm/                   Juju Kubernetes charm (ops), its tests and test environment
 ├── nginx/                   Reverse proxy configuration
 ├── tests/                   Test suite
 ├── docs/                    Monitoring setup and repository structure notes
 ├── Dockerfile
+├── rockcraft.yaml           Rock definition (Rockcraft)
 └── docker-compose.yml
 ```
 

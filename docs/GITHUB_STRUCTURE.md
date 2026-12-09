@@ -14,6 +14,7 @@ ai-support-agent/
  requirements-dev.txt                         # Python development dependencies
  pytest.ini                                   # Pytest configuration
  Dockerfile                                   # Production Docker image
+ rockcraft.yaml                               # Rock definition (Rockcraft)
  docker-compose.yml                           # Local development environment
 
  docs/                                        # Documentation
@@ -78,6 +79,19 @@ ai-support-agent/
     service.yaml                             # Service definitions
     ingress.yaml                             # Ingress rules
 
+ charm/                                       # Juju Kubernetes charm
+    charmcraft.yaml                          # Charm metadata, config options, relations
+    concierge.yaml                           # Test environment (MicroK8s, Juju, build tools)
+    pyproject.toml                           # Charm dependencies and tool settings
+    uv.lock                                  # Locked charm dependencies
+    tox.ini                                  # lint, unit and integration environments
+    src/
+       charm.py                              # The charm (ops)
+       workload.py                           # Workload facts and /health client
+    tests/
+        unit/                                # ops.testing state transition tests
+        integration/                         # Jubilant deployment test
+
  nginx/                                       # Nginx configuration
      nginx.conf                               # Reverse proxy config (docker-compose)
 ```
@@ -110,6 +124,10 @@ ai-support-agent/
 
 ### Infrastructure (`k8s/`)
 - **k8s/**: Kubernetes manifests for deployment
+
+### Juju (`rockcraft.yaml`, `charm/`)
+- **rockcraft.yaml**: Rock built with Rockcraft: Ubuntu base, Pebble service, unprivileged user
+- **charm/**: Kubernetes charm written with `ops`; see "Deploy with Juju" in the README
 
 ### Monitoring (`monitoring/`)
 - **grafana-*.json**: Grafana dashboard JSON files
