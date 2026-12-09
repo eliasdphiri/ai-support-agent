@@ -27,3 +27,9 @@ monitoring/grafana/
 monitoring/*.json
 monitoring/*.yml
 monitoring/*.md
+
+# Rock and charm packaging (a separate build, see rockcraft.yaml)
+rockcraft.yaml
+charm/
+*.rock
+*.charm

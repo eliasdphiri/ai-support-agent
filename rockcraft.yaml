@@ -1,0 +1,88 @@
+# AI Customer Support Agent - rock (OCI image built with Rockcraft)
+#
+# Build:   rockcraft pack
+# Result:  ai-support-agent_<version>_amd64.rock
+#
+# The rock runs the same command as the Dockerfile (python -m src.main) under
+# Pebble, as the unprivileged _daemon_ user (UID 584792). The Juju charm in
+# charm/ deploys this image and replaces the Pebble service with one that
+# carries the configured environment.
+name: ai-support-agent
+title: AI Customer Support Agent
+summary: FastAPI service that classifies and answers support tickets with an LLM
+description: |
+  FastAPI service that classifies customer support tickets with an LLM and
+  either answers them or escalates them to a person. It exposes /health for
+  probes and /metrics for Prometheus on port 8000.
+
+  External services (LLM providers, PostgreSQL, Redis) are optional: without
+  them the service still starts and reports a degraded state on /health.
+version: "2.4.1"
+license: MIT
+source-code: https://github.com/eliasdphiri/ai-support-agent
+issues: https://github.com/eliasdphiri/ai-support-agent/issues
+
+base: ubuntu@24.04
+platforms:
+  amd64:
+
+# OCI user of the image. Pebble and the service both run without root.
+run-user: _daemon_
+
+services:
+  ai-support-agent:
+    override: replace
+    summary: AI Customer Support Agent API
+    # Host, port, worker count and log level come from the API_HOST, API_PORT,
+    # API_WORKERS and LOG_LEVEL settings (see src/config.py).
+    command: /bin/python3 -m src.main
+    startup: enabled
+    user: _daemon_
+    working-dir: /app
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: INFO
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    on-check-failure:
+      health: restart
+
+checks:
+  health:
+    override: replace
+    level: ready
+    period: 10s
+    timeout: 3s
+    threshold: 3
+    http:
+      url: http://localhost:8000/health
+
+parts:
+  # Python interpreter and the pinned runtime dependencies, installed in a
+  # virtual environment at the root of the image (/bin/python3).
+  dependencies:
+    plugin: python
+    source: .
+    python-requirements:
+      - requirements.txt
+    stage-packages:
+      - python3-venv
+
+  # Application code, copied to /app and owned by the _daemon_ user.
+  # Tests, docs and deployment files are left out, as in .dockerignore.
+  app:
+    plugin: dump
+    source: .
+    organize:
+      src: app/src
+      monitoring/__init__.py: app/monitoring/__init__.py
+      monitoring/metrics_exporter.py: app/monitoring/metrics_exporter.py
+      scripts: app/scripts
+    stage:
+      - app/src
+      - app/monitoring/__init__.py
+      - app/monitoring/metrics_exporter.py
+      - app/scripts
+    permissions:
+      - owner: 584792
+        group: 584792
