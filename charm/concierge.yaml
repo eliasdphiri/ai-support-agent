@@ -1,0 +1,30 @@
+# Concierge configuration for the charm test environment.
+#
+# Use:  sudo snap install --classic concierge
+#       sudo concierge prepare -c charm/concierge.yaml
+#
+# Based on the built-in microk8s preset, with the registry addon added so the
+# rock can be pushed to localhost:32000 and deployed as the charm's OCI image.
+juju:
+  extra-bootstrap-args: --config bootstrap-timeout=1800
+  model-defaults:
+    test-mode: "true"
+    automatically-retry-hooks: "false"
+
+providers:
+  # Installed as the build backend for Rockcraft and Charmcraft; not bootstrapped.
+  lxd:
+    enable: true
+  microk8s:
+    enable: true
+    bootstrap: true
+    addons:
+      - hostpath-storage
+      - dns
+      - rbac
+      - registry
+
+host:
+  snaps:
+    charmcraft:
+    rockcraft:
