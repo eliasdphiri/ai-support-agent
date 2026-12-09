@@ -255,3 +255,84 @@ def test_compose_only_variables_are_used_by_compose(repo_root, variable):
     compose = (repo_root / "docker-compose.yml").read_text(encoding="utf-8")
 
     assert "${" + variable in compose
+
+
+# ============================================================================
+# Rock and charm
+# ============================================================================
+
+# Read by the Python interpreter, not by the application
+INTERPRETER_VARIABLES = {"PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"}
+
+
+def rockcraft_project(repo_root):
+    (project,) = load_yaml_documents(repo_root / "rockcraft.yaml")
+    return project
+
+
+def charmcraft_project(repo_root):
+    (project,) = load_yaml_documents(repo_root / "charm" / "charmcraft.yaml")
+    return project
+
+
+def test_rock_service_starts_an_existing_module_without_root(repo_root):
+    project = rockcraft_project(repo_root)
+    (service,) = project["services"].values()
+
+    interpreter, flag, module = service["command"].split()
+    assert (interpreter, flag) == ("/bin/python3", "-m")
+    assert importlib.util.find_spec(module) is not None
+    assert service["user"] == project["run-user"] == "_daemon_"
+
+    names = set(service["environment"]) - INTERPRETER_VARIABLES
+    assert names <= SETTINGS_FIELDS, names - SETTINGS_FIELDS
+    assert project["version"] == Settings.model_fields["APP_VERSION"].default
+
+
+def test_rock_health_check_matches_the_application(repo_root):
+    project = rockcraft_project(repo_root)
+    (service,) = project["services"].values()
+    ((name, check),) = project["checks"].items()
+
+    assert check["http"]["url"] == f"http://localhost:{API_PORT}/health"
+    assert "/health" in route_paths()
+    assert service["on-check-failure"] == {name: "restart"}
+
+
+def test_rock_parts_copy_existing_paths_into_the_working_directory(repo_root):
+    project = rockcraft_project(repo_root)
+    (service,) = project["services"].values()
+    parts = project["parts"]
+
+    for requirements in parts["dependencies"]["python-requirements"]:
+        assert (repo_root / requirements).is_file()
+
+    application = parts["app"]
+    working_directory = service["working-dir"].lstrip("/")
+    for source, target in application["organize"].items():
+        assert (repo_root / source).exists(), f"rockcraft.yaml copies missing path {source}"
+        assert target == f"{working_directory}/{source}"
+    assert sorted(application["stage"]) == sorted(application["organize"].values())
+
+
+def test_charm_container_and_defaults_match_the_rock_and_the_application(repo_root):
+    charm = charmcraft_project(repo_root)
+    rock = rockcraft_project(repo_root)
+
+    ((container_name, container),) = charm["containers"].items()
+    assert container_name == rock["name"]
+    assert charm["resources"][container["resource"]]["type"] == "oci-image"
+
+    options = charm["config"]["options"]
+    defaults = {
+        "log-level": "LOG_LEVEL",
+        "rate-limit-requests": "RATE_LIMIT_REQUESTS",
+        "rate-limit-window-seconds": "RATE_LIMIT_WINDOW_SECONDS",
+    }
+    for option, setting in defaults.items():
+        assert options[option]["default"] == Settings.model_fields[setting].default
+    # Credentials are Juju secrets, never plain configuration values
+    assert options["api-keys"]["type"] == "secret"
+    assert options["llm-credentials"]["type"] == "secret"
+    (rock_service,) = rock["services"].values()
+    assert options["app-env"]["default"] == rock_service["environment"]["APP_ENV"]
