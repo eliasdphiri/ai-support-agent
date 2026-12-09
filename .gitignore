@@ -20,6 +20,14 @@ htmlcov/
 logs/
 data/
 
+# Rockcraft, Charmcraft and tox output
+*.rock
+*.charm
+# Charm libraries are fetched with charmcraft fetch-libs (see charm/charmcraft.yaml)
+charm/lib/
+.tox/
+.ruff_cache/
+
 # Editors and operating system files
 .idea/
 .vscode/

@@ -1,0 +1,97 @@
+# Kubernetes charm for the AI Customer Support Agent.
+# Reference: https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/
+type: charm
+name: ai-support-agent-k8s
+title: AI Customer Support Agent
+summary: Operates the AI Customer Support Agent ticket service on Kubernetes.
+description: |
+  Operates the AI Customer Support Agent, a FastAPI service that classifies
+  customer support tickets with an LLM and either answers them or escalates
+  them to a person.
+
+  The charm runs the rock built from rockcraft.yaml in the same repository,
+  passes its configuration to the service through a Pebble layer, restarts the
+  service when its /health check fails, and offers its /metrics endpoint to
+  Prometheus over the metrics-endpoint relation, so it can be observed with
+  the Canonical Observability Stack.
+
+  The ticket endpoints refuse requests until an API key is configured, unless
+  app-env is development or test. The charm reports that as a blocked status.
+links:
+  source: https://github.com/eliasdphiri/ai-support-agent
+  issues: https://github.com/eliasdphiri/ai-support-agent/issues
+
+base: ubuntu@24.04
+platforms:
+  amd64:
+
+assumes:
+  - juju >= 3.6
+  - k8s-api
+
+parts:
+  charm:
+    plugin: uv
+    source: .
+    build-snaps:
+      - astral-uv
+
+# Fetched into lib/ with "charmcraft fetch-libs"; the directory is not committed.
+charm-libs:
+  - lib: prometheus_k8s.prometheus_scrape
+    version: "0.67"
+
+containers:
+  ai-support-agent:
+    resource: ai-support-agent-image
+
+resources:
+  ai-support-agent-image:
+    type: oci-image
+    description: Rock built from rockcraft.yaml at the root of the repository.
+
+provides:
+  metrics-endpoint:
+    interface: prometheus_scrape
+    optional: true
+
+config:
+  options:
+    app-env:
+      type: string
+      default: production
+      description: |
+        Environment name passed to the service as APP_ENV. The ticket
+        endpoints stay open without an API key only when this is development
+        or test.
+    log-level:
+      type: string
+      default: INFO
+      description: |
+        Log level of the service: DEBUG, INFO, WARNING, ERROR or CRITICAL.
+    api-keys:
+      type: secret
+      description: |
+        URI of a Juju user secret that holds the keys clients send in the
+        X-API-Key header. The secret needs one field named "keys" with a
+        comma separated list of keys. Example:
+
+          juju add-secret agent-api-keys keys=<key-1>,<key-2>
+          juju grant-secret agent-api-keys ai-support-agent-k8s
+          juju config ai-support-agent-k8s api-keys=<secret URI>
+    llm-credentials:
+      type: secret
+      description: |
+        URI of a Juju user secret that holds the LLM provider keys. Accepted
+        fields are "anthropic-api-key" and "openai-api-key"; at least one is
+        needed for the service to answer tickets instead of escalating them.
+    rate-limit-requests:
+      type: int
+      default: 60
+      description: |
+        Requests each client may send to the ticket endpoints per window.
+        0 disables the limit. The limit is counted per unit.
+    rate-limit-window-seconds:
+      type: int
+      default: 60
+      description: Length of the rate limit window in seconds. At least 1.
