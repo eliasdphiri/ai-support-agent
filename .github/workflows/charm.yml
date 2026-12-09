@@ -1,0 +1,83 @@
+name: charm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Charm lint and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: charm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install tox
+        run: pip install tox tox-uv
+      - name: Fetch the charm library
+        # The prometheus_scrape library is pinned in charmcraft.yaml, not committed.
+        run: |
+          sudo snap install charmcraft --classic
+          charmcraft fetch-libs
+      - name: Check the coding style
+        run: tox -e lint
+      - name: Run the unit tests
+        run: tox -e unit
+
+  integration:
+    name: Build the rock, pack the charm, deploy both to MicroK8s
+    runs-on: ubuntu-latest
+    needs: unit
+    env:
+      ROCK_IMAGE: localhost:32000/ai-support-agent:ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install tox
+        run: pip install tox tox-uv
+      - name: Install MicroK8s, Juju, Rockcraft and Charmcraft
+        # charm/concierge.yaml also enables the MicroK8s registry and
+        # bootstraps a Juju controller on the cluster.
+        run: |
+          sudo snap install --classic concierge
+          sudo concierge prepare -c charm/concierge.yaml
+      - name: Build the rock
+        run: rockcraft pack
+      - name: Push the rock to the MicroK8s registry
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://localhost:32000/v2/; then
+              break
+            fi
+            sleep 2
+          done
+          rock="$(ls ai-support-agent_*.rock)"
+          rockcraft.skopeo --insecure-policy copy --dest-tls-verify=false \
+            "oci-archive:$rock" "docker://$ROCK_IMAGE"
+      - name: Fetch the charm library and pack the charm
+        working-directory: charm
+        run: |
+          charmcraft fetch-libs
+          charmcraft pack
+      - name: Deploy to MicroK8s and check the unit and the service
+        # Waits for the unit to block without API keys, grants a Juju secret,
+        # waits for active, then calls /health, /metrics and the ticket API.
+        working-directory: charm
+        run: tox -e integration -- --juju-dump-logs logs
+      - name: Upload the Juju logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: juju-logs
+          path: charm/logs
+          if-no-files-found: ignore
